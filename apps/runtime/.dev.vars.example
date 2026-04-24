@@ -1,0 +1,14 @@
+# Copy to apps/runtime/.dev.vars for local wrangler dev.
+# Do not commit apps/runtime/.dev.vars.
+
+ENVIRONMENT=dev
+
+# Telegram bot token from BotFather.
+TELEGRAM_BOT_TOKEN=replace-with-telegram-bot-token
+
+# Optional future provider credentials.
+OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
+GEMINI_API_KEY=
+GROQ_API_KEY=
+

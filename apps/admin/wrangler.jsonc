@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agentic-admin",
+  "compatibility_date": "2026-04-24",
+  "pages_build_output_dir": "dist",
+  "vars": {
+    "ENVIRONMENT": "dev",
+    "VITE_API_BASE_URL": "https://agentic-api.<your-subdomain>.workers.dev"
+  }
+}

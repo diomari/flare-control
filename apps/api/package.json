@@ -1,0 +1,25 @@
+{
+  "name": "@agentic/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "wrangler deploy --dry-run --outdir dist --env \"\"",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "dev": "wrangler dev src/index.ts",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@agentic/core": "workspace:*",
+    "@agentic/observability": "workspace:*",
+    "@agentic/telegram": "workspace:*",
+    "@hono/zod-validator": "^0.7.0",
+    "hono": "^4.8.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260424.0",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.0.0"
+  }
+}

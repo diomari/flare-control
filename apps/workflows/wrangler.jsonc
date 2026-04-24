@@ -1,0 +1,99 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agentic-workflows",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-04-24",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.1
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agentic-dev",
+      "database_id": "920c94ed-1483-45e4-b792-01b79b28a5b4",
+      "migrations_dir": "../../packages/db/migrations"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "AGENT_RUNS",
+        "queue": "agentic-dev-agent-runs"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "name": "agentic-dev-long-run",
+      "binding": "AGENTIC_LONG_RUN",
+      "class_name": "AgenticLongRunWorkflow"
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "dev"
+  },
+  "env": {
+    "staging": {
+      "name": "agentic-workflows-staging",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "agentic-staging",
+          "database_id": "5bcb4819-6b0c-4917-b6d1-a157879ad7ad",
+          "migrations_dir": "../../packages/db/migrations"
+        }
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "AGENT_RUNS",
+            "queue": "agentic-staging-agent-runs"
+          }
+        ]
+      },
+      "workflows": [
+        {
+          "name": "agentic-staging-long-run",
+          "binding": "AGENTIC_LONG_RUN",
+          "class_name": "AgenticLongRunWorkflow"
+        }
+      ],
+      "vars": {
+        "ENVIRONMENT": "staging"
+      }
+    },
+    "production": {
+      "name": "agentic-workflows-production",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "agentic-production",
+          "database_id": "776e5114-0df1-498d-9b94-c6b948e22f7f",
+          "migrations_dir": "../../packages/db/migrations"
+        }
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "AGENT_RUNS",
+            "queue": "agentic-production-agent-runs"
+          }
+        ]
+      },
+      "workflows": [
+        {
+          "name": "agentic-production-long-run",
+          "binding": "AGENTIC_LONG_RUN",
+          "class_name": "AgenticLongRunWorkflow"
+        }
+      ],
+      "vars": {
+        "ENVIRONMENT": "production"
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+# Copy to apps/workflows/.dev.vars for local wrangler dev.
+# Do not commit apps/workflows/.dev.vars.
+
+ENVIRONMENT=dev
+

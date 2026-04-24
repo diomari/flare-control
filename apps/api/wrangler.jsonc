@@ -1,0 +1,162 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agentic-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-04-24",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.1
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agentic-dev",
+      "database_id": "920c94ed-1483-45e4-b792-01b79b28a5b4",
+      "migrations_dir": "../../packages/db/migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "OBJECTS",
+      "bucket_name": "agentic-dev-objects"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "WEBHOOK_EVENTS",
+        "queue": "agentic-dev-webhook-events"
+      },
+      {
+        "binding": "AGENT_RUNS",
+        "queue": "agentic-dev-agent-runs"
+      },
+      {
+        "binding": "MEMORY_INDEX",
+        "queue": "agentic-dev-memory-index"
+      },
+      {
+        "binding": "NOTIFICATIONS",
+        "queue": "agentic-dev-notifications"
+      }
+    ]
+  },
+  "vectorize": [
+    {
+      "binding": "VECTOR",
+      "index_name": "agentic-dev-memory"
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "vars": {
+    "ENVIRONMENT": "dev",
+    "DEFAULT_WORKSPACE_NAME": "Default Workspace"
+  },
+  "env": {
+    "staging": {
+      "name": "agentic-api-staging",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "agentic-staging",
+          "database_id": "5bcb4819-6b0c-4917-b6d1-a157879ad7ad",
+          "migrations_dir": "../../packages/db/migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "OBJECTS",
+          "bucket_name": "agentic-staging-objects"
+        }
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "WEBHOOK_EVENTS",
+            "queue": "agentic-staging-webhook-events"
+          },
+          {
+            "binding": "AGENT_RUNS",
+            "queue": "agentic-staging-agent-runs"
+          },
+          {
+            "binding": "MEMORY_INDEX",
+            "queue": "agentic-staging-memory-index"
+          },
+          {
+            "binding": "NOTIFICATIONS",
+            "queue": "agentic-staging-notifications"
+          }
+        ]
+      },
+      "vectorize": [
+        {
+          "binding": "VECTOR",
+          "index_name": "agentic-staging-memory"
+        }
+      ],
+      "ai": {
+        "binding": "AI"
+      },
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "DEFAULT_WORKSPACE_NAME": "Staging Workspace"
+      }
+    },
+    "production": {
+      "name": "agentic-api-production",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "agentic-production",
+          "database_id": "776e5114-0df1-498d-9b94-c6b948e22f7f",
+          "migrations_dir": "../../packages/db/migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "OBJECTS",
+          "bucket_name": "agentic-production-objects"
+        }
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "WEBHOOK_EVENTS",
+            "queue": "agentic-production-webhook-events"
+          },
+          {
+            "binding": "AGENT_RUNS",
+            "queue": "agentic-production-agent-runs"
+          },
+          {
+            "binding": "MEMORY_INDEX",
+            "queue": "agentic-production-memory-index"
+          },
+          {
+            "binding": "NOTIFICATIONS",
+            "queue": "agentic-production-notifications"
+          }
+        ]
+      },
+      "vectorize": [
+        {
+          "binding": "VECTOR",
+          "index_name": "agentic-production-memory"
+        }
+      ],
+      "ai": {
+        "binding": "AI"
+      },
+      "vars": {
+        "ENVIRONMENT": "production",
+        "DEFAULT_WORKSPACE_NAME": "Production Workspace"
+      }
+    }
+  }
+}

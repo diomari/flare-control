@@ -1,0 +1,18 @@
+# Copy to apps/api/.dev.vars for local wrangler dev.
+# Do not commit apps/api/.dev.vars.
+
+ENVIRONMENT=dev
+DEFAULT_WORKSPACE_NAME="Default Workspace"
+
+# Telegram webhook validation secret configured when calling Telegram setWebhook.
+TELEGRAM_WEBHOOK_SECRET=replace-with-random-webhook-secret
+
+# Telegram bot token from BotFather.
+TELEGRAM_BOT_TOKEN=replace-with-telegram-bot-token
+
+# Optional future provider credentials.
+OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
+GEMINI_API_KEY=
+GROQ_API_KEY=
+

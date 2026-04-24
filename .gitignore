@@ -1,0 +1,17 @@
+node_modules
+dist
+.wrangler
+.mf
+.turbo
+.DS_Store
+*.local
+*.log
+coverage
+.env
+.env.*
+!.env.example
+apps/*/.dev.vars
+apps/*/.env.local
+apps/*/.env
+!apps/*/.env.example
+!apps/*/.dev.vars.example
