@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { configPaths, environmentNames, environments } from "./resource-plan.mjs";
 
 const userArgs = process.argv.slice(2);
@@ -13,6 +14,7 @@ const locationArg = userArgs.find(arg => arg.startsWith("--location="));
 const location = locationArg ? locationArg.split("=")[1] : "apac";
 const repoRoot = resolve(new URL("../..", import.meta.url).pathname);
 
+loadDotEnv();
 mkdirSync(resolve(repoRoot, ".cloudflare"), { recursive: true });
 
 for (const envName of environmentNames(selectedEnv)) {
@@ -216,4 +218,25 @@ function updateAdminConfig(envName, state) {
 function writeJson(path, value) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function loadDotEnv() {
+  for (const fileName of [".env", ".env.local"]) {
+    const path = new URL(fileName, pathToFileURL(`${repoRoot}/`));
+    if (!existsSync(path)) continue;
+    const content = readFileSync(path, "utf8");
+    for (const line of content.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eq = trimmed.indexOf("=");
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      if (process.env[key] !== undefined) continue;
+      let value = trimmed.slice(eq + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
+      }
+      process.env[key] = value;
+    }
+  }
 }

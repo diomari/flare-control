@@ -14,6 +14,8 @@ Workers remain stateless:
 - `apps/runtime` consumes queues, executes agent runs, writes traces, stores memory, indexes memory, and sends notifications.
 - `apps/workflows` provides durable orchestration for long-running runs and approval waits.
 
+Model calls default through Cloudflare AI Gateway using the Workers AI binding. The agent version stores the provider choice, so direct Workers AI remains an explicit fallback path when needed.
+
 Durable Objects are intentionally absent from the main scaffold. Add them later only for per-agent locks, live admin sessions, rate-limit buckets, and streaming fanout.
 
 ## Memory

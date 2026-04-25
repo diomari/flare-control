@@ -32,6 +32,7 @@ This tracks what is already implemented in the scaffold and what remains before 
 - [x] Added environment-specific Wrangler bindings for `dev`, `staging`, and `production`.
 - [x] Added Cloudflare resource provisioning script for D1, R2, Queues, Vectorize, Pages, and Workflow configuration.
 - [x] Added Cloudflare migration and deployment scripts.
+- [x] Added dedicated runtime-only deploy command.
 - [x] Added admin Pages Wrangler config.
 - [x] Added production API base URL support in the admin app.
 - [x] Added Cloudflare resource deployment documentation.
@@ -78,7 +79,8 @@ This tracks what is already implemented in the scaffold and what remains before 
 - [ ] Configure Cloudflare Access for the admin domain.
 - [ ] Configure Access identity headers and allowed users/groups.
 - [x] Add environment-specific vars for environment name, default workspace name, and admin public API base URL.
-- [ ] Add vars/settings for default model and allowed origins.
+- [x] Add vars/settings for default model.
+- [ ] Add vars/settings for allowed origins.
 
 ### Database And Data Bootstrapping
 
@@ -103,16 +105,35 @@ This tracks what is already implemented in the scaffold and what remains before 
 - [ ] Add attachment handling for Telegram files, voice messages, and media downloads into R2.
 - [x] Add outbound message logging for Telegram replies.
 
+### Automation And Reminders
+
+- [x] Add first-class task and schedule tables to the D1 model.
+- [x] Add task and schedule CRUD routes in the API.
+- [x] Add minute-level cron dispatch for due tasks and recurring schedules.
+- [x] Add Telegram reminder parsing for one-off reminders and simple recurring schedules.
+- [x] Add admin dashboard screens for tasks and schedules.
+- [x] Add direct Telegram delivery for reminder tasks.
+- [x] Add agent-backed task execution for reminder tasks that need generated output.
+- [ ] Add richer timezone-aware parsing and per-workspace timezone preferences.
+- [ ] Add broader natural-language reminder syntax beyond the current simple patterns.
+- [ ] Add non-Telegram reminder delivery for Slack, email, Discord, and web chat.
+- [ ] Add task history, snooze history, and schedule fire history views.
+
 ### Runtime Hardening
 
-- [ ] Add real per-agent concurrency locking with a narrow Durable Object or other coordination mechanism.
-- [ ] Add cancellation checks between model/tool/skill steps.
-- [ ] Add retry policy and dead-letter recovery UI/actions.
-- [ ] Add approval continuation behavior after an approval is approved.
-- [ ] Add task priority handling beyond queue FIFO.
-- [ ] Add max runtime, max spend, allowed domains, allowed tools, and allowed skills enforcement.
-- [ ] Add run replay and retry endpoints.
-- [ ] Add structured trace payload uploads to R2 for full prompts, tool calls, and long logs.
+- [x] Add real per-agent concurrency locking with a narrow Durable Object or other coordination mechanism.
+- [x] Add cancellation checks between model/tool/skill steps.
+- [x] Add retry policy and dead-letter recovery UI/actions.
+- [x] Add approval continuation behavior after an approval is approved.
+- [x] Add task priority handling beyond queue FIFO.
+- [x] Add max runtime, max spend, allowed domains, allowed tools, and allowed skills enforcement.
+- [x] Add run replay and retry endpoints.
+- [x] Add structured trace payload uploads to R2 for full prompts, tool calls, and long logs.
+- [x] Add a tool execution loop so model tool calls can execute HTTP and remote MCP tools and continue the run.
+- [x] Add tools CRUD and agent binding surfaces in the API and admin UI.
+- [x] Add HTTP/remote MCP tool allowlists and approval-required gating.
+- [x] Add built-in DuckDuckGo `web-search` tool for current/latest information.
+- [x] Add agent model selector on the agents screen and per-agent inline model updates.
 
 ### Skills And Tools
 

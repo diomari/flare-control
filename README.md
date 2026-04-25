@@ -8,7 +8,8 @@ A Hermes-inspired agent control center built for Cloudflare:
 - Queues for asynchronous execution and retries.
 - Workflows for durable multi-step agent runs.
 - Vectorize behind a pluggable vector-store interface.
-- Workers AI and external model providers behind a provider abstraction.
+- Cloudflare AI Gateway as the default model path, with direct Workers AI and external providers behind a provider abstraction.
+- Built-in DuckDuckGo web-search tool for current/latest information.
 - Durable Objects only for narrow coordination such as run locks and live sessions.
 
 ## Project Soul

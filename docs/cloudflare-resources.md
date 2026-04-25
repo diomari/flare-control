@@ -37,6 +37,8 @@ cp apps/runtime/.dev.vars.example apps/runtime/.dev.vars
 cp apps/admin/.env.example apps/admin/.env.local
 ```
 
+The Cloudflare deploy/provision scripts load `.env` and `.env.local` from the repo root automatically, so you can keep staging values there instead of exporting them in every shell.
+
 Provision all environments:
 
 ```bash
@@ -94,6 +96,22 @@ Staging and production admin deploys require either:
 
 If neither is present, the Pages build will ship with a broken `/api` target and the dashboard will show HTML/JSON parse errors on startup.
 
+The runtime also expects an AI Gateway id when the default model provider is `workers-ai-gateway`:
+
+```bash
+export AI_GATEWAY_ID="your-ai-gateway-id"
+```
+
+`AI_GATEWAY_ID` is the gateway id, not the Cloudflare account id. For example, if your gateway URL is:
+
+```text
+https://gateway.ai.cloudflare.com/v1/<account_id>/krow-gateway/compat/chat/completions
+```
+
+then `AI_GATEWAY_ID` should be `krow-gateway`.
+
+Set this as a runtime var before deploying if you want model calls to route through Cloudflare AI Gateway.
+
 ## Secrets
 
 Set secrets per Worker and environment.
@@ -145,6 +163,14 @@ Deploy all Workers and the admin Pages project:
 pnpm cf:deploy
 pnpm cf:deploy:staging
 pnpm cf:deploy:production
+```
+
+Deploy only the runtime Worker:
+
+```bash
+pnpm cf:deploy:runtime
+pnpm cf:deploy:runtime:staging
+pnpm cf:deploy:runtime:production
 ```
 
 Deployment order inside the script:

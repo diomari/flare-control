@@ -2,6 +2,7 @@
 # Do not commit apps/runtime/.dev.vars.
 
 ENVIRONMENT=dev
+AI_GATEWAY_ID=your-ai-gateway-id
 
 # Telegram bot token from BotFather.
 TELEGRAM_BOT_TOKEN=replace-with-telegram-bot-token
@@ -11,4 +12,3 @@ OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 GEMINI_API_KEY=
 GROQ_API_KEY=
-
