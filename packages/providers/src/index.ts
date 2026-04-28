@@ -1,8 +1,15 @@
-import type { EmbedRequest, Embedding, ModelProvider, ModelRequest, ModelResponse } from "@agentic/core";
+import type { EmbedRequest, Embedding, ModelChunk, ModelProvider, ModelRequest, ModelResponse } from "@agentic/core";
 import type { ToolCall } from "@agentic/core";
 
 type WorkersAiBinding = {
-  run(model: string, input: unknown, options?: { gateway?: { id: string } }): Promise<unknown>;
+  run(
+    model: string,
+    input: unknown,
+    options?: {
+      gateway?: { id: string };
+      extraHeaders?: Record<string, string>;
+    },
+  ): Promise<unknown>;
   aiGatewayLogId?: string | null;
 };
 
@@ -10,17 +17,22 @@ export class WorkersAiProvider implements ModelProvider {
   constructor(
     private readonly ai: WorkersAiBinding,
     private readonly gatewayId?: string,
+    private readonly sessionAffinityKey?: string,
   ) {}
 
   async complete(input: ModelRequest): Promise<ModelResponse> {
     const settings = sanitizeGenerationSettings(input.settings ?? {});
-    const result = await this.ai.run(input.model, {
-      messages: input.messages.map(message => ({
-        role: message.role,
-        content: String(message.content)
-      })),
-      ...settings
-    }, this.gatewayId ? { gateway: { id: this.gatewayId } } : undefined);
+    const result = await this.ai.run(
+      input.model,
+      {
+        messages: input.messages.map((message) => ({
+          role: message.role,
+          content: String(message.content),
+        })),
+        ...settings,
+      },
+      this.buildRunOptions(),
+    );
 
     const content = extractText(result);
     return {
@@ -31,15 +43,61 @@ export class WorkersAiProvider implements ModelProvider {
     };
   }
 
+  async *stream(input: ModelRequest): AsyncIterable<ModelChunk> {
+    const settings = sanitizeGenerationSettings(input.settings ?? {});
+    const result = await this.ai.run(
+      input.model,
+      {
+        messages: input.messages.map((message) => ({
+          role: message.role,
+          content: String(message.content),
+        })),
+        ...settings,
+        stream: true,
+      },
+      this.buildRunOptions(),
+    );
+
+    const stream = normalizeReadableStream(result);
+    if (!stream) {
+      const fallback = await this.complete(input);
+      yield { content: fallback.content, done: true };
+      return;
+    }
+
+    yield* readWorkersAiStream(stream);
+  }
+
   async embed(input: EmbedRequest): Promise<Embedding[]> {
     const model = input.model ?? "@cf/baai/bge-base-en-v1.5";
-    const result = await this.ai.run(model, { text: input.input }, this.gatewayId ? { gateway: { id: this.gatewayId } } : undefined);
+    const result = await this.ai.run(
+      model,
+      { text: input.input },
+      this.buildRunOptions(),
+    );
     const vectors = extractEmbeddings(result);
     return vectors.map((values, index) => ({
       id: crypto.randomUUID(),
       values,
       metadata: { sourceIndex: index }
     }));
+  }
+
+  private buildRunOptions(): {
+    gateway?: { id: string };
+    extraHeaders?: Record<string, string>;
+  } | undefined {
+    if (!this.gatewayId && !this.sessionAffinityKey) return undefined;
+    return {
+      ...(this.gatewayId ? { gateway: { id: this.gatewayId } } : {}),
+      ...(this.sessionAffinityKey
+        ? {
+            extraHeaders: {
+              "x-session-affinity": this.sessionAffinityKey,
+            },
+          }
+        : {}),
+    };
   }
 }
 
@@ -214,8 +272,106 @@ function extractUsage(result: unknown): ModelResponse["usage"] {
   };
 }
 
+function normalizeReadableStream(value: unknown): ReadableStream<Uint8Array> | null {
+  if (value instanceof ReadableStream) return value;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const body = record.body;
+    if (body instanceof ReadableStream) return body;
+  }
+  return null;
+}
+
+async function* readWorkersAiStream(stream: ReadableStream<Uint8Array>): AsyncIterable<ModelChunk> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        if (buffer.trim()) {
+          yield* emitWorkersAiStreamEvent(buffer);
+        }
+        yield { done: true };
+        return;
+      }
+
+      buffer += decoder.decode(value, { stream: true });
+      let splitIndex = buffer.indexOf("\n\n");
+      while (splitIndex >= 0) {
+        const event = buffer.slice(0, splitIndex);
+        buffer = buffer.slice(splitIndex + 2);
+        yield* emitWorkersAiStreamEvent(event);
+        splitIndex = buffer.indexOf("\n\n");
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function* emitWorkersAiStreamEvent(event: string): Generator<ModelChunk> {
+  const lines = event
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return;
+
+  const data = lines
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trim())
+    .join("\n");
+  if (!data) return;
+  if (data === "[DONE]") {
+    yield { done: true };
+    return;
+  }
+
+  const parsed = parseStreamEventJson(data);
+  const content =
+    extractStreamText(parsed) ||
+    (typeof parsed === "string" ? parsed : "");
+  if (content) {
+    yield { content };
+  }
+}
+
+function parseStreamEventJson(data: string): unknown {
+  try {
+    return JSON.parse(data);
+  } catch {
+    return data;
+  }
+}
+
+function extractStreamText(result: unknown): string {
+  if (typeof result === "string") return result;
+  if (!result || typeof result !== "object") return "";
+  const record = result as Record<string, unknown>;
+  const choices = record.choices;
+  if (Array.isArray(choices)) {
+    for (const choice of choices) {
+      if (!choice || typeof choice !== "object") continue;
+      const message = (choice as Record<string, unknown>).message;
+      const delta = (choice as Record<string, unknown>).delta;
+      const text =
+        extractTextFromContainer(message) ||
+        extractTextFromContainer(delta) ||
+        (typeof (choice as Record<string, unknown>).text === "string"
+          ? String((choice as Record<string, unknown>).text)
+          : "");
+      if (text) return text;
+    }
+  }
+  if (typeof record.response === "string") return record.response;
+  if (typeof record.content === "string") return record.content;
+  return extractTextFromContainer(record.response) || extractTextFromContainer(record.result);
+}
+
 function sanitizeGenerationSettings(settings: Record<string, unknown>): Record<string, unknown> {
-  const blocked = new Set(["prompt", "messages"]);
+  const blocked = new Set(["prompt", "messages", "stream"]);
   return Object.fromEntries(Object.entries(settings).filter(([key]) => !blocked.has(key)));
 }
 

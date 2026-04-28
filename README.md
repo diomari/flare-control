@@ -12,6 +12,30 @@ A Hermes-inspired agent control center built for Cloudflare:
 - Built-in DuckDuckGo web-search tool for current/latest information.
 - Durable Objects only for narrow coordination such as run locks and live sessions.
 
+## Current Features and Capabilities
+
+This repo currently ships a Cloudflare-native agent orchestration platform with a split runtime model:
+
+- A control-plane API in `apps/api` for session bootstrap, workspace access, CRUD operations, run enqueueing, and Telegram webhook handling.
+- A queue-driven runtime in `apps/runtime` for executing runs, dispatching tasks and schedules, applying approvals, indexing memory, and sending outbound notifications.
+- A durable workflow app in `apps/workflows` for long-running runs that need approval waits or multi-step continuation.
+- A React admin dashboard in `apps/admin` for operational visibility and control.
+
+The shipped capabilities include:
+
+- Agent creation and per-agent model selection across supported Workers AI and AI Gateway model paths.
+- Manual agent runs, run inspection, replay, cancel, trace viewing, and dead-letter review.
+- Task and schedule CRUD, pause/resume/snooze/retry actions, and queue-backed dispatch for due work.
+- Human approvals with approve/deny actions and approval-waiting run states.
+- Skill registry management plus tool registry management with agent-tool bindings.
+- Memory, messaging, and usage visibility in the admin console.
+- Telegram webhook ingestion, direct replies, quick acknowledgements, and reminder parsing for one-off and recurring reminders.
+- Runtime tool execution for HTTP tools, remote MCP tools, and built-in web search.
+- Structured run tracing in R2 and vector indexing for memory retrieval.
+- Workspace-level runtime policy enforcement for allowed tools, domains, skills, runtime limits, and spend limits.
+
+Browse these docs locally with `pnpm docs:dev`.
+
 ## Project Soul
 
 Meet [Odi](soul.md), the project’s warm, encouraging fitness-and-health coach identity. The soul file defines the tone and decision style for future work in this repo.

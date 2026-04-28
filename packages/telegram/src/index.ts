@@ -47,33 +47,57 @@ export class TelegramAdapter implements PlatformAdapter {
       throw new Error("TELEGRAM_BOT_TOKEN is not configured");
     }
 
-    const limited = clampTelegramText(message.text, TELEGRAM_TEXT_LIMIT);
+    return this.requestTelegramApi<TelegramSendMessageResponse>("sendMessage", {
+      chat_id: target.channelExternalId,
+      text: clampTelegramText(message.text, TELEGRAM_TEXT_LIMIT).text,
+    });
+  }
 
-    const response = await fetch(`https://api.telegram.org/bot${this.botToken}/sendMessage`, {
+  async editMessageText(
+    target: MessageTarget,
+    messageId: string,
+    message: OutboundMessage,
+  ): Promise<OutboundMessageResult> {
+    if (!this.botToken) {
+      throw new Error("TELEGRAM_BOT_TOKEN is not configured");
+    }
+
+    return this.requestTelegramApi<TelegramEditMessageResponse>("editMessageText", {
+      chat_id: target.channelExternalId,
+      message_id: Number(messageId),
+      text: clampTelegramText(message.text, TELEGRAM_TEXT_LIMIT).text,
+    });
+  }
+
+  private async requestTelegramApi<TResponse extends TelegramApiResponse>(
+    method: string,
+    payload: Record<string, unknown>,
+  ): Promise<OutboundMessageResult> {
+    const response = await fetch(`https://api.telegram.org/bot${this.botToken}/${method}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        chat_id: target.channelExternalId,
-        text: limited.text
-      })
+      body: JSON.stringify(payload),
     });
-    const data = await response.json<TelegramSendMessageResponse>();
+    const data = await response.json<TResponse>();
     if (!response.ok || !data.ok) {
-      throw new Error(`Telegram sendMessage failed with ${response.status}`);
+      throw new Error(`Telegram ${method} failed with ${response.status}`);
     }
     return {
       externalMessageId: data.result?.message_id ? String(data.result.message_id) : undefined,
-      raw: data
+      raw: data,
     };
   }
 }
 
-type TelegramSendMessageResponse = {
+type TelegramApiResponse = {
   ok: boolean;
   result?: {
     message_id?: number;
   };
 };
+
+type TelegramSendMessageResponse = TelegramApiResponse;
+type TelegramEditMessageResponse = TelegramApiResponse;
 
 export function verifyTelegramSecret(request: { headers: Headers }, expectedSecret?: string): boolean {
   if (!expectedSecret) return true;

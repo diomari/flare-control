@@ -43,6 +43,7 @@ This tracks what is already implemented in the scaffold and what remains before 
 - [x] Added outbound Telegram message logging.
 - [x] Replaced the fixed Telegram `Thinking...` placeholder with a heuristic quick-reply policy.
 - [x] Added Telegram outbound message truncation to stay within the platform character limit.
+- [x] Added x-session-affinity for Workers AI calls, trimmed the runtime prompt/tool context, and edited Telegram replies in place for faster responses.
 - [x] Fixed admin blank page by switching Vite entrypoint to `src/main.tsx`.
 - [x] Fixed staging Pages deployment by removing unsupported Pages `staging` environment.
 - [x] Fixed deploy script to call Wrangler directly instead of pnpm's reserved `deploy` command.
