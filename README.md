@@ -1,5 +1,10 @@
 # Cloudflare-Native Agent Orchestration Platform
 
+<p align="center">
+  <img src="./preview.jpg" alt="Dashboard preview 1" width="100%" />
+  
+</p>
+
 A Hermes-inspired agent control center built for Cloudflare:
 
 - Hono Workers for stateless APIs and webhooks.
@@ -36,9 +41,13 @@ The shipped capabilities include:
 
 Browse these docs locally with `pnpm docs:dev`.
 
+<p align="center">
+  <img src="./preview-2.jpg" alt="Dashboard preview 2" width="100%" />
+</p>
+
 ## Project Soul
 
-Meet [Odi](soul.md), the project’s warm, encouraging fitness-and-health coach identity. The soul file defines the tone and decision style for future work in this repo.
+See [soul.md](soul.md) for the project agent baseline. That file defines the default tone and decision style for future work in this repo.
 
 ## Apps
 

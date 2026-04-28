@@ -29,12 +29,18 @@ select {
 }
 
 .table-grid {
+  width: 100%;
   display: grid;
-  grid-template-columns: minmax(160px, 1.2fr) minmax(100px, 0.7fr) minmax(140px, 0.8fr) minmax(120px, 0.7fr);
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 0.65fr) minmax(0, 0.75fr) minmax(0, 0.85fr);
+  min-width: 0;
 }
 
 @media (max-width: 900px) {
   .table-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.table-grid > div {
+  min-width: 0;
 }

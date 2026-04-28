@@ -22,7 +22,7 @@ import {
   Wrench,
   Workflow,
 } from "lucide-react";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   AGENT_MODEL_NAME_OPTIONS,
   DEFAULT_AGENT_MODEL_NAME,
@@ -110,6 +110,11 @@ type AgentToolItem = {
   bindingPermissions: string[];
 };
 
+type Toast = {
+  id: string;
+  message: string;
+};
+
 const nav = [
   ["overview", Activity],
   ["agents", Bot],
@@ -141,9 +146,21 @@ export default function App() {
   const [usage, setUsage] = useState<Record<string, unknown>[]>([]);
   const [deadLetter, setDeadLetter] = useState<Record<string, unknown>[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const toastTimers = useRef<number[]>([]);
   const workspaceId = session?.workspaceId;
 
-  async function refresh() {
+  useEffect(
+    () => () => {
+      for (const timer of toastTimers.current) {
+        window.clearTimeout(timer);
+      }
+      toastTimers.current = [];
+    },
+    [],
+  );
+
+  async function refresh(): Promise<boolean> {
     try {
       setError(null);
       const nextSession = await getJson<Session>("/api/auth/session");
@@ -175,7 +192,9 @@ export default function App() {
         getJson<{ agents: Agent[] }>(`/api/workspaces/${id}/agents`),
         getJson<{ runs: Run[] }>(`/api/workspaces/${id}/runs`),
         getJson<{ tasks: TaskItem[] }>(`/api/workspaces/${id}/tasks`),
-        getJson<{ schedules: ScheduleItem[] }>(`/api/workspaces/${id}/schedules`),
+        getJson<{ schedules: ScheduleItem[] }>(
+          `/api/workspaces/${id}/schedules`,
+        ),
         getJson<{ skills: Record<string, unknown>[] }>(
           `/api/workspaces/${id}/skills`,
         ),
@@ -206,8 +225,27 @@ export default function App() {
       setMessages(messageData.messages);
       setUsage(usageData.usage);
       setDeadLetter(deadLetterData.queueJobs);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }
+
+  function notifySuccess(message: string) {
+    const id = crypto.randomUUID();
+    setToasts((current) => [...current, { id, message }].slice(-3));
+    const timer = window.setTimeout(() => {
+      setToasts((current) => current.filter((toast) => toast.id !== id));
+      toastTimers.current = toastTimers.current.filter((value) => value !== timer);
+    }, 2800);
+    toastTimers.current.push(timer);
+  }
+
+  async function refreshWithToast(message: string) {
+    const refreshed = await refresh();
+    if (refreshed) {
+      notifySuccess(message);
     }
   }
 
@@ -226,9 +264,7 @@ export default function App() {
               <Bot size={18} />
             </div>
             <div>
-              <h1 className="text-base font-semibold">
-                Agentic Control Center
-              </h1>
+              <h1 className="text-base font-semibold">Flare Control Center</h1>
               <p className="text-sm text-slate-500">
                 {session?.user.email ?? "Loading session"}
               </p>
@@ -258,7 +294,7 @@ export default function App() {
           ))}
         </aside>
 
-        <section className="space-y-6">
+        <section className="min-w-0 space-y-6">
           {error ? (
             <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
               {error}
@@ -271,6 +307,7 @@ export default function App() {
             <Agents
               workspaceId={workspaceId}
               agents={agents}
+              onMutated={refreshWithToast}
               onChanged={refresh}
             />
           ) : null}
@@ -280,6 +317,7 @@ export default function App() {
               runs={runs}
               selectedRun={selectedRun}
               deadLetter={deadLetter}
+              onMutated={refreshWithToast}
               onChanged={refresh}
             />
           ) : null}
@@ -288,6 +326,7 @@ export default function App() {
               workspaceId={workspaceId}
               tasks={tasks}
               agents={agents}
+              onMutated={refreshWithToast}
               onChanged={refresh}
             />
           ) : null}
@@ -296,6 +335,7 @@ export default function App() {
               workspaceId={workspaceId}
               schedules={schedules}
               agents={agents}
+              onMutated={refreshWithToast}
               onChanged={refresh}
             />
           ) : null}
@@ -305,6 +345,7 @@ export default function App() {
               rows={approvals}
               actions={["approve", "deny"]}
               workspaceId={workspaceId}
+              onMutated={refreshWithToast}
               onChanged={refresh}
             />
           ) : null}
@@ -312,6 +353,7 @@ export default function App() {
             <Skills
               workspaceId={workspaceId}
               skills={skills}
+              onMutated={refreshWithToast}
               onChanged={refresh}
             />
           ) : null}
@@ -319,6 +361,7 @@ export default function App() {
             <Tools
               workspaceId={workspaceId}
               agents={agents}
+              onMutated={refreshWithToast}
               onChanged={refresh}
             />
           ) : null}
@@ -334,6 +377,23 @@ export default function App() {
           {active === "security" ? <PolicyPanel /> : null}
           {active === "settings" ? <SettingsPanel /> : null}
         </section>
+      </div>
+
+      <div
+        aria-live="polite"
+        className="pointer-events-none fixed right-4 top-4 z-50 flex w-[320px] max-w-[calc(100vw-2rem)] flex-col gap-2"
+      >
+        {toasts.map((toast) => (
+          <div
+            key={toast.id}
+            className="pointer-events-auto rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 shadow-lg shadow-emerald-100/60"
+          >
+            <div className="flex items-start gap-2">
+              <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
+              <span>{toast.message}</span>
+            </div>
+          </div>
+        ))}
       </div>
     </main>
   );
@@ -393,11 +453,13 @@ function Overview({
 function Agents({
   workspaceId,
   agents,
+  onMutated,
   onChanged,
 }: {
   workspaceId: string;
   agents: Agent[];
-  onChanged: () => Promise<void>;
+  onMutated: (message: string) => Promise<void>;
+  onChanged: () => Promise<boolean>;
 }) {
   async function createAgent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -416,14 +478,14 @@ function Agents({
       permissions: ["agent.run"],
     });
     event.currentTarget.reset();
-    await onChanged();
+    await onMutated("Agent created");
   }
 
   async function updateAgentModel(agentId: string, modelName: string) {
     await patchJson(`/api/workspaces/${workspaceId}/agents/${agentId}`, {
       modelName,
     });
-    await onChanged();
+    await onMutated("Agent updated");
   }
 
   return (
@@ -458,7 +520,9 @@ function Agents({
                 <select
                   className="h-10 w-full rounded-md border border-border px-3 text-sm"
                   value={agent.model_name ?? DEFAULT_AGENT_MODEL_NAME}
-                  onChange={(event) => void updateAgentModel(agent.id, event.target.value)}
+                  onChange={(event) =>
+                    void updateAgentModel(agent.id, event.target.value)
+                  }
                 >
                   {AGENT_MODEL_NAME_OPTIONS.map((model) => (
                     <option key={model} value={model}>
@@ -471,7 +535,7 @@ function Agents({
             <RunAgent
               workspaceId={workspaceId}
               agentId={agent.id}
-              onChanged={onChanged}
+              onMutated={onMutated}
             />
           </div>
         ))}
@@ -481,13 +545,22 @@ function Agents({
         onSubmit={createAgent}
       >
         <h3 className="font-medium">Create Agent</h3>
-        <Input name="name" placeholder="Research Operator" required />
-        <Input
-          name="description"
-          placeholder="Monitors sources and prepares summaries"
-        />
-        <Input name="role" placeholder="Autonomous research assistant" />
-        <div className="grid grid-cols-2 gap-2 max-sm:grid-cols-1">
+        <label className="block space-y-1 text-sm">
+          <span className="text-slate-600">Name</span>
+          <Input name="name" placeholder="Research Operator" required />
+        </label>
+        <label className="block space-y-1 text-sm">
+          <span className="text-slate-600">Description</span>
+          <Input
+            name="description"
+            placeholder="Monitors sources and prepares summaries"
+          />
+        </label>
+        <label className="block space-y-1 text-sm">
+          <span className="text-slate-600">Role</span>
+          <Input name="role" placeholder="Autonomous research assistant" />
+        </label>
+        <div className="space-y-3">
           <label className="block space-y-1 text-sm">
             <span className="text-slate-600">Model Provider</span>
             <select
@@ -516,16 +589,22 @@ function Agents({
             </select>
           </label>
         </div>
-        <textarea
-          name="instructions"
-          className="min-h-28 w-full rounded-md border border-border p-3 text-sm"
-          placeholder="Instructions and operating policy"
-        />
-        <textarea
-          name="systemPrompt"
-          className="min-h-40 w-full rounded-md border border-border p-3 text-sm"
-          defaultValue={DEFAULT_AGENT_SYSTEM_PROMPT}
-        />
+        <label className="block space-y-1 text-sm">
+          <span className="text-slate-600">Instructions</span>
+          <textarea
+            name="instructions"
+            className="min-h-28 w-full rounded-md border border-border p-3 text-sm"
+            placeholder="Instructions and operating policy"
+          />
+        </label>
+        <label className="block space-y-1 text-sm">
+          <span className="text-slate-600">System Prompt</span>
+          <textarea
+            name="systemPrompt"
+            className="min-h-40 w-full rounded-md border border-border p-3 text-sm"
+            defaultValue={DEFAULT_AGENT_SYSTEM_PROMPT}
+          />
+        </label>
         <button className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-foreground px-3 text-sm text-background">
           <Bot size={16} />
           Create
@@ -538,11 +617,11 @@ function Agents({
 function RunAgent({
   workspaceId,
   agentId,
-  onChanged,
+  onMutated,
 }: {
   workspaceId: string;
   agentId: string;
-  onChanged: () => Promise<void>;
+  onMutated: (message: string) => Promise<void>;
 }) {
   const [input, setInput] = useState("");
   async function run() {
@@ -553,7 +632,7 @@ function RunAgent({
       metadata: {},
     });
     setInput("");
-    await onChanged();
+    await onMutated("Run queued");
   }
   return (
     <div className="mt-4 flex gap-2 max-sm:flex-col">
@@ -579,30 +658,32 @@ function Runs({
   runs,
   selectedRun,
   deadLetter,
+  onMutated,
   onChanged,
 }: {
   workspaceId: string;
   runs: Run[];
   selectedRun?: Run;
   deadLetter: Record<string, unknown>[];
-  onChanged: () => Promise<void>;
+  onMutated: (message: string) => Promise<void>;
+  onChanged: () => Promise<boolean>;
 }) {
   const [trace, setTrace] = useState<Record<string, unknown> | null>(null);
   const [traceError, setTraceError] = useState<string | null>(null);
 
   async function cancel(runId: string) {
     await postJson(`/api/workspaces/${workspaceId}/runs/${runId}/cancel`, {});
-    await onChanged();
+    await onMutated("Run cancelled");
   }
 
   async function retry(runId: string) {
     await postJson(`/api/workspaces/${workspaceId}/runs/${runId}/retry`, {});
-    await onChanged();
+    await onMutated("Run retried");
   }
 
   async function replay(runId: string) {
     await postJson(`/api/workspaces/${workspaceId}/runs/${runId}/replay`, {});
-    await onChanged();
+    await onMutated("Run replay queued");
   }
 
   async function inspectTrace(runId: string) {
@@ -660,11 +741,13 @@ function Runs({
 function Skills({
   workspaceId,
   skills,
+  onMutated,
   onChanged,
 }: {
   workspaceId: string;
   skills: Record<string, unknown>[];
-  onChanged: () => Promise<void>;
+  onMutated: (message: string) => Promise<void>;
+  onChanged: () => Promise<boolean>;
 }) {
   async function createSkill(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -678,7 +761,7 @@ function Skills({
       permissions: [],
     });
     event.currentTarget.reset();
-    await onChanged();
+    await onMutated("Skill installed");
   }
 
   return (
@@ -721,11 +804,13 @@ function Skills({
 function Tools({
   workspaceId,
   agents,
+  onMutated,
   onChanged,
 }: {
   workspaceId: string;
   agents: Agent[];
-  onChanged: () => Promise<void>;
+  onMutated: (message: string) => Promise<void>;
+  onChanged: () => Promise<boolean>;
 }) {
   const [selectedAgentId, setSelectedAgentId] = useState<string>("");
   const [toolType, setToolType] = useState<
@@ -808,8 +893,8 @@ function Tools({
     });
     event.currentTarget.reset();
     setToolType("http");
+    await onMutated("Tool created");
     await load(selectedAgentId || agents[0]?.id || "");
-    await onChanged();
   }
 
   async function bindTool(toolId: string, enabled = true) {
@@ -820,8 +905,8 @@ function Tools({
       enabled,
       permissions: [],
     });
+    await onMutated(enabled ? "Tool bound" : "Tool binding updated");
     await load(agentId);
-    await onChanged();
   }
 
   async function unbindTool(toolId: string) {
@@ -830,14 +915,14 @@ function Tools({
     await deleteJson(
       `/api/workspaces/${workspaceId}/agents/${agentId}/tools/${toolId}`,
     );
+    await onMutated("Tool unbound");
     await load(agentId);
-    await onChanged();
   }
 
   async function deleteTool(toolId: string) {
     await deleteJson(`/api/workspaces/${workspaceId}/tools/${toolId}`);
+    await onMutated("Tool deleted");
     await load(selectedAgentId || agents[0]?.id || "");
-    await onChanged();
   }
 
   const boundToolIds = useMemo(
@@ -1113,14 +1198,18 @@ function TasksPanel({
   workspaceId,
   tasks,
   agents,
+  onMutated,
   onChanged,
 }: {
   workspaceId: string;
   tasks: TaskItem[];
   agents: Agent[];
-  onChanged: () => Promise<void>;
+  onMutated: (message: string) => Promise<void>;
+  onChanged: () => Promise<boolean>;
 }) {
-  const [deliveryMode, setDeliveryMode] = useState<"direct" | "agent">("direct");
+  const [deliveryMode, setDeliveryMode] = useState<"direct" | "agent">(
+    "direct",
+  );
   const [platform, setPlatform] = useState<"telegram" | "internal">("telegram");
 
   async function createTask(event: FormEvent<HTMLFormElement>) {
@@ -1133,38 +1222,59 @@ function TasksPanel({
       deliveryMode,
       platform,
       agentId: String(form.get("agentId") ?? "").trim() || undefined,
-      channelExternalId: String(form.get("channelExternalId") ?? "").trim() || undefined,
+      channelExternalId:
+        String(form.get("channelExternalId") ?? "").trim() || undefined,
       message: String(form.get("message") ?? "").trim(),
-      timezone: String(form.get("timezone") ?? DEFAULT_PROJECT_TIMEZONE).trim() || DEFAULT_PROJECT_TIMEZONE,
+      timezone:
+        String(form.get("timezone") ?? DEFAULT_PROJECT_TIMEZONE).trim() ||
+        DEFAULT_PROJECT_TIMEZONE,
       metadata: {},
     });
     event.currentTarget.reset();
     setDeliveryMode("direct");
     setPlatform("telegram");
-    await onChanged();
+    await onMutated("Task created");
   }
 
   async function taskAction(
     taskId: string,
     action: "cancel" | "pause" | "resume" | "retry",
   ) {
-    await postJson(`/api/workspaces/${workspaceId}/tasks/${taskId}/${action}`, {});
-    await onChanged();
+    await postJson(
+      `/api/workspaces/${workspaceId}/tasks/${taskId}/${action}`,
+      {},
+    );
+    const label =
+      action === "cancel"
+        ? "Task cancelled"
+        : action === "pause"
+          ? "Task paused"
+          : action === "resume"
+            ? "Task resumed"
+            : "Task retried";
+    await onMutated(label);
   }
 
   async function deleteTask(taskId: string) {
-    if (!window.confirm("Delete this task permanently? This cannot be undone.")) {
+    if (
+      !window.confirm("Delete this task permanently? This cannot be undone.")
+    ) {
       return;
     }
     await deleteJson(`/api/workspaces/${workspaceId}/tasks/${taskId}`);
-    await onChanged();
+    await onMutated("Task deleted");
   }
 
   async function snooze(task: TaskItem) {
-    const value = window.prompt("Enter the new due date/time in ISO format", task.due_at ?? "");
+    const value = window.prompt(
+      "Enter the new due date/time in ISO format",
+      task.due_at ?? "",
+    );
     if (!value) return;
-    await postJson(`/api/workspaces/${workspaceId}/tasks/${task.id}/snooze`, { dueAt: value });
-    await onChanged();
+    await postJson(`/api/workspaces/${workspaceId}/tasks/${task.id}/snooze`, {
+      dueAt: value,
+    });
+    await onMutated("Task snoozed");
   }
 
   return (
@@ -1174,7 +1284,10 @@ function TasksPanel({
         subtitle="One-off reminders, follow-ups, delayed runs, retries, and snoozes."
       />
       <div className="grid grid-cols-[360px_1fr] gap-6 max-xl:grid-cols-1">
-        <form className="space-y-3 rounded-md border border-border bg-white p-4" onSubmit={createTask}>
+        <form
+          className="space-y-3 rounded-md border border-border bg-white p-4"
+          onSubmit={createTask}
+        >
           <h3 className="font-medium">Create Task</h3>
           <label className="block space-y-1 text-sm">
             <span className="text-slate-600">Title</span>
@@ -1198,7 +1311,9 @@ function TasksPanel({
             <select
               className="h-10 w-full rounded-md border border-border px-3 text-sm"
               value={deliveryMode}
-              onChange={(event) => setDeliveryMode(event.target.value as "direct" | "agent")}
+              onChange={(event) =>
+                setDeliveryMode(event.target.value as "direct" | "agent")
+              }
             >
               <option value="direct">Direct</option>
               <option value="agent">Agent-backed</option>
@@ -1209,7 +1324,9 @@ function TasksPanel({
             <select
               className="h-10 w-full rounded-md border border-border px-3 text-sm"
               value={platform}
-              onChange={(event) => setPlatform(event.target.value as "telegram" | "internal")}
+              onChange={(event) =>
+                setPlatform(event.target.value as "telegram" | "internal")
+              }
             >
               <option value="telegram">Telegram</option>
               <option value="internal">Internal</option>
@@ -1217,7 +1334,11 @@ function TasksPanel({
           </label>
           <label className="block space-y-1 text-sm">
             <span className="text-slate-600">Agent</span>
-            <select name="agentId" className="h-10 w-full rounded-md border border-border px-3 text-sm" required>
+            <select
+              name="agentId"
+              className="h-10 w-full rounded-md border border-border px-3 text-sm"
+              required
+            >
               <option value="">Select an agent</option>
               {agents.map((agent) => (
                 <option key={agent.id} value={agent.id}>
@@ -1232,7 +1353,11 @@ function TasksPanel({
           </label>
           <label className="block space-y-1 text-sm">
             <span className="text-slate-600">Timezone</span>
-            <Input name="timezone" placeholder={DEFAULT_PROJECT_TIMEZONE} defaultValue={DEFAULT_PROJECT_TIMEZONE} />
+            <Input
+              name="timezone"
+              placeholder={DEFAULT_PROJECT_TIMEZONE}
+              defaultValue={DEFAULT_PROJECT_TIMEZONE}
+            />
           </label>
           <label className="block space-y-1 text-sm">
             <span className="text-slate-600">Priority</span>
@@ -1248,7 +1373,8 @@ function TasksPanel({
           <div className="rounded-md border border-border bg-white p-4">
             <h3 className="font-medium">Task Queue</h3>
             <p className="mt-1 text-sm text-slate-500">
-              Scheduled, queued, running, completed, failed, cancelled, and paused work.
+              Scheduled, queued, running, completed, failed, cancelled, and
+              paused work.
             </p>
           </div>
           {tasks.length === 0 ? (
@@ -1258,12 +1384,16 @@ function TasksPanel({
           ) : null}
           <div className="space-y-2">
             {tasks.map((task) => (
-              <div key={task.id} className="rounded-md border border-border bg-white p-4">
+              <div
+                key={task.id}
+                className="rounded-md border border-border bg-white p-4"
+              >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h4 className="font-medium">{task.title}</h4>
                     <p className="mt-1 text-sm text-slate-500">
-                      {task.id} · due {task.due_at ?? "unscheduled"} · priority {task.priority ?? 100}
+                      {task.id} · due {task.due_at ?? "unscheduled"} · priority{" "}
+                      {task.priority ?? 100}
                     </p>
                     <p className="mt-2 text-sm text-slate-500">
                       {typeof task.payload?.message === "string"
@@ -1294,7 +1424,9 @@ function TasksPanel({
                         Resume
                       </button>
                     ) : null}
-                    {["scheduled", "queued", "running"].includes(task.status) ? (
+                    {["scheduled", "queued", "running"].includes(
+                      task.status,
+                    ) ? (
                       <button
                         className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-2 text-xs"
                         onClick={() => void taskAction(task.id, "pause")}
@@ -1326,7 +1458,8 @@ function TasksPanel({
                       <Trash2 size={14} />
                       Delete
                     </button>
-                    {task.status !== "completed" && task.status !== "cancelled" ? (
+                    {task.status !== "completed" &&
+                    task.status !== "cancelled" ? (
                       <button
                         className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-2 text-xs"
                         onClick={() => void taskAction(task.id, "cancel")}
@@ -1350,14 +1483,18 @@ function SchedulesPanel({
   workspaceId,
   schedules,
   agents,
+  onMutated,
   onChanged,
 }: {
   workspaceId: string;
   schedules: ScheduleItem[];
   agents: Agent[];
-  onChanged: () => Promise<void>;
+  onMutated: (message: string) => Promise<void>;
+  onChanged: () => Promise<boolean>;
 }) {
-  const [deliveryMode, setDeliveryMode] = useState<"direct" | "agent">("direct");
+  const [deliveryMode, setDeliveryMode] = useState<"direct" | "agent">(
+    "direct",
+  );
   const [platform, setPlatform] = useState<"telegram" | "internal">("telegram");
 
   async function createSchedule(event: FormEvent<HTMLFormElement>) {
@@ -1366,37 +1503,50 @@ function SchedulesPanel({
     await postJson(`/api/workspaces/${workspaceId}/schedules`, {
       name: String(form.get("name") ?? "").trim(),
       cron: String(form.get("cron") ?? "").trim(),
-      timezone: String(form.get("timezone") ?? DEFAULT_PROJECT_TIMEZONE).trim() || DEFAULT_PROJECT_TIMEZONE,
+      timezone:
+        String(form.get("timezone") ?? DEFAULT_PROJECT_TIMEZONE).trim() ||
+        DEFAULT_PROJECT_TIMEZONE,
       enabled: form.get("enabled") === "on",
       deliveryMode,
       platform,
       agentId: String(form.get("agentId") ?? "").trim() || undefined,
-      channelExternalId: String(form.get("channelExternalId") ?? "").trim() || undefined,
+      channelExternalId:
+        String(form.get("channelExternalId") ?? "").trim() || undefined,
       message: String(form.get("message") ?? "").trim(),
       metadata: {},
     });
     event.currentTarget.reset();
     setDeliveryMode("direct");
     setPlatform("telegram");
-    await onChanged();
+    await onMutated("Schedule created");
   }
 
   async function pauseSchedule(scheduleId: string) {
-    await postJson(`/api/workspaces/${workspaceId}/schedules/${scheduleId}/pause`, {});
-    await onChanged();
+    await postJson(
+      `/api/workspaces/${workspaceId}/schedules/${scheduleId}/pause`,
+      {},
+    );
+    await onMutated("Schedule paused");
   }
 
   async function resumeSchedule(scheduleId: string) {
-    await postJson(`/api/workspaces/${workspaceId}/schedules/${scheduleId}/resume`, {});
-    await onChanged();
+    await postJson(
+      `/api/workspaces/${workspaceId}/schedules/${scheduleId}/resume`,
+      {},
+    );
+    await onMutated("Schedule resumed");
   }
 
   async function deleteSchedule(scheduleId: string) {
-    if (!window.confirm("Delete this schedule permanently? This cannot be undone.")) {
+    if (
+      !window.confirm(
+        "Delete this schedule permanently? This cannot be undone.",
+      )
+    ) {
       return;
     }
     await deleteJson(`/api/workspaces/${workspaceId}/schedules/${scheduleId}`);
-    await onChanged();
+    await onMutated("Schedule deleted");
   }
 
   return (
@@ -1406,7 +1556,10 @@ function SchedulesPanel({
         subtitle="Recurring reminders and agent jobs driven by cron expressions."
       />
       <div className="grid grid-cols-[360px_1fr] gap-6 max-xl:grid-cols-1">
-        <form className="space-y-3 rounded-md border border-border bg-white p-4" onSubmit={createSchedule}>
+        <form
+          className="space-y-3 rounded-md border border-border bg-white p-4"
+          onSubmit={createSchedule}
+        >
           <h3 className="font-medium">Create Schedule</h3>
           <label className="block space-y-1 text-sm">
             <span className="text-slate-600">Name</span>
@@ -1427,14 +1580,20 @@ function SchedulesPanel({
           </label>
           <label className="block space-y-1 text-sm">
             <span className="text-slate-600">Timezone</span>
-            <Input name="timezone" placeholder={DEFAULT_PROJECT_TIMEZONE} defaultValue={DEFAULT_PROJECT_TIMEZONE} />
+            <Input
+              name="timezone"
+              placeholder={DEFAULT_PROJECT_TIMEZONE}
+              defaultValue={DEFAULT_PROJECT_TIMEZONE}
+            />
           </label>
           <label className="block space-y-1 text-sm">
             <span className="text-slate-600">Delivery Mode</span>
             <select
               className="h-10 w-full rounded-md border border-border px-3 text-sm"
               value={deliveryMode}
-              onChange={(event) => setDeliveryMode(event.target.value as "direct" | "agent")}
+              onChange={(event) =>
+                setDeliveryMode(event.target.value as "direct" | "agent")
+              }
             >
               <option value="direct">Direct</option>
               <option value="agent">Agent-backed</option>
@@ -1445,7 +1604,9 @@ function SchedulesPanel({
             <select
               className="h-10 w-full rounded-md border border-border px-3 text-sm"
               value={platform}
-              onChange={(event) => setPlatform(event.target.value as "telegram" | "internal")}
+              onChange={(event) =>
+                setPlatform(event.target.value as "telegram" | "internal")
+              }
             >
               <option value="telegram">Telegram</option>
               <option value="internal">Internal</option>
@@ -1494,12 +1655,16 @@ function SchedulesPanel({
           ) : null}
           <div className="space-y-2">
             {schedules.map((schedule) => (
-              <div key={schedule.id} className="rounded-md border border-border bg-white p-4">
+              <div
+                key={schedule.id}
+                className="rounded-md border border-border bg-white p-4"
+              >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h4 className="font-medium">{schedule.name}</h4>
                     <p className="mt-1 text-sm text-slate-500">
-                      {schedule.cron} · {schedule.timezone} · next {schedule.next_run_at ?? "unset"}
+                      {schedule.cron} · {schedule.timezone} · next{" "}
+                      {schedule.next_run_at ?? "unset"}
                     </p>
                     <p className="mt-2 text-sm text-slate-500">
                       {typeof schedule.payload?.message === "string"
@@ -1570,12 +1735,12 @@ function RunTable({
   onInspectTrace?: (runId: string) => Promise<void>;
 }) {
   return (
-    <div className="overflow-hidden rounded-md border border-border bg-white">
+    <div className="w-full overflow-hidden rounded-md border border-border bg-white">
       <div className="table-grid border-b border-border bg-muted px-4 py-2 text-xs font-medium uppercase text-slate-500">
-        <div>Run</div>
-        <div>Status</div>
-        <div>Trigger</div>
-        <div>Action</div>
+        <div className="min-w-0">Run</div>
+        <div className="min-w-0">Status</div>
+        <div className="min-w-0">Trigger</div>
+        <div className="min-w-0">Action</div>
       </div>
       {runs.length === 0 ? (
         <div className="p-4 text-sm text-slate-500">No runs yet.</div>
@@ -1591,11 +1756,11 @@ function RunTable({
             </div>
             <div className="truncate text-slate-500">{run.input_summary}</div>
           </div>
-          <div>
+          <div className="min-w-0">
             <Status value={run.status} />
           </div>
-          <div className="text-slate-500">{run.trigger}</div>
-          <div className="flex flex-wrap gap-2">
+          <div className="min-w-0 truncate text-slate-500">{run.trigger}</div>
+          <div className="min-w-0 flex flex-wrap gap-2">
             {onRetry && ["failed", "cancelled"].includes(run.status) ? (
               <button
                 className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-2 text-xs"
@@ -1647,13 +1812,15 @@ function RecordList({
   rows,
   actions,
   workspaceId,
+  onMutated,
   onChanged,
 }: {
   title: string;
   rows: Record<string, unknown>[];
   actions?: string[];
   workspaceId?: string;
-  onChanged?: () => Promise<void>;
+  onMutated?: (message: string) => Promise<void>;
+  onChanged?: () => Promise<boolean>;
 }) {
   async function decide(
     row: Record<string, unknown>,
@@ -1664,7 +1831,11 @@ function RecordList({
       `/api/workspaces/${workspaceId}/approvals/${row.id}/${action}`,
       {},
     );
-    await onChanged();
+    if (onMutated) {
+      await onMutated(action === "approve" ? "Approval approved" : "Approval denied");
+    } else {
+      await onChanged();
+    }
   }
 
   return (
