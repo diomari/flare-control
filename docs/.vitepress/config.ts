@@ -1,13 +1,14 @@
 import { defineConfig } from "vitepress";
 
 export default defineConfig({
-  title: "Agentic Platform Docs",
-  description: "Documentation for the Cloudflare-native agent orchestration platform",
+  title: "Flare Control Docs",
+  description:
+    "Documentation for the Cloudflare-native agent orchestration platform",
   cleanUrls: true,
   lastUpdated: true,
   head: [["meta", { name: "theme-color", content: "#0f766e" }]],
   themeConfig: {
-    siteTitle: "Agentic Platform",
+    siteTitle: "Flare Control - Agentic Platform",
     nav: [
       { text: "Get Started", link: "/getting-started" },
       { text: "Architecture", link: "/architecture" },
@@ -44,7 +45,8 @@ export default defineConfig({
     socialLinks: [],
     footer: {
       message: "Cloudflare-native agent orchestration platform",
-      copyright: "Documentation reflects the current shipped state of the repo.",
+      copyright:
+        "Documentation reflects the current shipped state of the repo.",
     },
   },
 });

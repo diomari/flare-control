@@ -1,24 +1,29 @@
 :root {
-  --vp-c-brand-1: #0f766e;
-  --vp-c-brand-2: #115e59;
-  --vp-c-brand-3: #134e4a;
-  --vp-c-brand-soft: rgba(15, 118, 110, 0.14);
-  --vp-home-hero-name-background: linear-gradient(135deg, #134e4a 0%, #0f766e 52%, #f59e0b 100%);
-  --vp-home-hero-name-color: transparent;
+    --vp-c-brand-1: #0f766e;
+    --vp-c-brand-2: #115e59;
+    --vp-c-brand-3: #134e4a;
+    --vp-c-brand-soft: rgba(15, 118, 110, 0.14);
+    --vp-home-hero-name-background: linear-gradient(
+        135deg,
+        #134e4a 0%,
+        #0f766e 52%,
+        #f59e0b 100%
+    );
+    --vp-home-hero-name-color: transparent;
 }
 
 html {
-  scroll-behavior: smooth;
+    scroll-behavior: smooth;
 }
 
 .VPHomeHero .name {
-  letter-spacing: -0.04em;
+    letter-spacing: -0.04em;
 }
 
 .VPButton.brand {
-  border-color: #0f766e;
+    border-color: #0f766e;
 }
 
 .vp-doc h2 {
-  margin-top: 2.5rem;
+    margin-top: 2.5rem;
 }

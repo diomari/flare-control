@@ -392,7 +392,7 @@ app.get("/api/workspaces/:workspaceId/tasks", async c => {
     FROM tasks t
     LEFT JOIN agents a ON a.id = t.agent_id
     WHERE t.workspace_id = ? AND t.deleted_at IS NULL
-    ORDER BY COALESCE(t.due_at, t.created_at) ASC
+    ORDER BY t.created_at DESC
     LIMIT 200
   `).bind(auth.workspaceId).all<Record<string, unknown>>();
   return c.json({
@@ -655,7 +655,7 @@ app.get("/api/workspaces/:workspaceId/schedules", async c => {
     FROM schedules s
     LEFT JOIN agents a ON a.id = s.agent_id
     WHERE s.workspace_id = ? AND s.deleted_at IS NULL
-    ORDER BY COALESCE(s.next_run_at, s.created_at) ASC
+    ORDER BY s.created_at DESC
     LIMIT 200
   `).bind(auth.workspaceId).all<Record<string, unknown>>();
   return c.json({

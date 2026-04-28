@@ -1,8 +1,8 @@
 ---
 layout: home
 hero:
-  name: Cloudflare-Native Agent Orchestration Platform
-  text: Build, run, and operate agents on Cloudflare.
+  name: Flare Control
+  text: Cloudflare-Native Agent Orchestration Platform.
   tagline: D1 control plane, queue runtime, durable workflows, Telegram, tools, skills, memory, and an admin dashboard.
   actions:
     - theme: brand

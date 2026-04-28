@@ -1382,7 +1382,7 @@ function TasksPanel({
               No tasks yet.
             </div>
           ) : null}
-          <div className="space-y-2">
+          <div className="max-h-[calc(100vh-22rem)] space-y-2 overflow-y-auto pr-2">
             {tasks.map((task) => (
               <div
                 key={task.id}
@@ -1653,7 +1653,7 @@ function SchedulesPanel({
               No schedules yet.
             </div>
           ) : null}
-          <div className="space-y-2">
+          <div className="max-h-[calc(100vh-22rem)] space-y-2 overflow-y-auto pr-2">
             {schedules.map((schedule) => (
               <div
                 key={schedule.id}
