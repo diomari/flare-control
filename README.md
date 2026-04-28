@@ -1,11 +1,40 @@
 # Cloudflare-Native Agent Orchestration Platform
 
+<p align="left">
+  <a href="https://pnpm.io/">
+    <img
+      src="https://img.shields.io/badge/pnpm-10.28.0-F69220?logo=pnpm&logoColor=white"
+      alt="pnpm 10.28.0"
+    />
+  </a>
+  <a href="https://www.typescriptlang.org/">
+    <img
+      src="https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white"
+      alt="TypeScript"
+    />
+  </a>
+  <a href="https://www.cloudflare.com/">
+    <img
+      src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white"
+      alt="Cloudflare Workers"
+    />
+  </a>
+  <a href="./package.json">
+    <img
+      src="https://img.shields.io/badge/version-0.1.0-6b7280"
+      alt="Version 0.1.0"
+    />
+  </a>
+</p>
+
+> Alpha stage: the platform is usable, but features, workflows, and deployment details are still evolving.
+
 <p align="center">
   <img src="./preview.jpg" alt="Dashboard preview 1" width="100%" />
   
 </p>
 
-A Hermes-inspired agent control center built for Cloudflare:
+A Cloudflare-native agent orchestration platform with a control plane, runtime plane, workflows, and admin dashboard:
 
 - Hono Workers for stateless APIs and webhooks.
 - D1 as the relational control plane.
