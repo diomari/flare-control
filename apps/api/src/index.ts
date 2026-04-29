@@ -203,6 +203,78 @@ app.patch("/api/workspaces/:workspaceId/agents/:agentId", zValidator("json", Age
   return c.json({ agentId: c.req.param("agentId"), activeVersionId: versionId, status: "updated", modelName: input.modelName });
 });
 
+app.post("/api/workspaces/:workspaceId/agents/:agentId/memory/clear", async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "memory.manage");
+  const agentId = c.req.param("agentId");
+  const agent = await c.env.DB.prepare(`
+    SELECT id
+    FROM agents
+    WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL
+  `).bind(auth.workspaceId, agentId).first<{ id: string }>();
+  if (!agent) throw new HTTPException(404, { message: "Agent not found" });
+
+  const memoryRows = await c.env.DB.prepare(`
+    SELECT id, r2_key
+    FROM memory_records
+    WHERE workspace_id = ? AND agent_id = ? AND deleted_at IS NULL
+  `).bind(auth.workspaceId, agentId).all<{ id: string; r2_key: string | null }>();
+
+  const memoryIds = (memoryRows.results ?? []).map((row) => row.id);
+  const r2Keys = [...new Set(
+    (memoryRows.results ?? [])
+      .map((row) => row.r2_key)
+      .filter((value): value is string => typeof value === "string" && value.length > 0),
+  )];
+
+  let memoryLinksDeleted = 0;
+  let vectorRefsDeleted = 0;
+  let r2ObjectsDeleted = 0;
+
+  if (memoryIds.length > 0) {
+    for (const memoryId of memoryIds) {
+      const linksResult = await c.env.DB.prepare(`
+        DELETE FROM memory_links
+        WHERE workspace_id = ? AND memory_id = ?
+      `).bind(auth.workspaceId, memoryId).run();
+      memoryLinksDeleted += linksResult.meta?.changes ?? 0;
+
+      const vectorResult = await c.env.DB.prepare(`
+        DELETE FROM vector_index_references
+        WHERE workspace_id = ? AND memory_id = ?
+      `).bind(auth.workspaceId, memoryId).run();
+      vectorRefsDeleted += vectorResult.meta?.changes ?? 0;
+    }
+  }
+
+  if (r2Keys.length > 0) {
+    const deleted = await Promise.allSettled(
+      r2Keys.map(async (key) => {
+        await c.env.OBJECTS.delete(key);
+      }),
+    );
+    r2ObjectsDeleted = deleted.filter((result) => result.status === "fulfilled").length;
+  }
+
+  const now = nowIso();
+  const memoryUpdate = await c.env.DB.prepare(`
+    UPDATE memory_records
+    SET deleted_at = ?, updated_at = ?
+    WHERE workspace_id = ? AND agent_id = ? AND deleted_at IS NULL
+  `).bind(now, now, auth.workspaceId, agentId).run();
+
+  await audit(c.env.DB, auth, "memory.clear", "agent", agentId, c.req.raw).run();
+
+  return c.json({
+    agentId,
+    status: "cleared",
+    memoryRecordsCleared: memoryUpdate.meta?.changes ?? 0,
+    memoryLinksDeleted,
+    vectorRefsDeleted,
+    r2ObjectsDeleted,
+  });
+});
+
 app.post("/api/workspaces/:workspaceId/agents/:agentId/runs", zValidator("json", RunInput), async c => {
   const auth = requireWorkspace(c);
   requirePermission(auth, "agent.run");

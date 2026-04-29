@@ -488,6 +488,18 @@ function Agents({
     await onMutated("Agent updated");
   }
 
+  async function clearAgentMemory(agent: Agent) {
+    if (
+      !window.confirm(
+        `Clear stored memory for ${agent.name}? This will reset the agent's accumulated memory only. Model, prompt, tools, runs, and messages will not be changed.`,
+      )
+    ) {
+      return;
+    }
+    await postJson(`/api/workspaces/${workspaceId}/agents/${agent.id}/memory/clear`, {});
+    await onMutated("Agent memory cleared");
+  }
+
   return (
     <div className="grid grid-cols-[1fr_340px] gap-6 max-xl:grid-cols-1">
       <section className="space-y-3">
@@ -531,6 +543,16 @@ function Agents({
                   ))}
                 </select>
               </label>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 text-sm text-red-700 hover:bg-red-100"
+                onClick={() => void clearAgentMemory(agent)}
+                type="button"
+              >
+                <Trash2 size={15} />
+                Clear Memory
+              </button>
             </div>
             <RunAgent
               workspaceId={workspaceId}
