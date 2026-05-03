@@ -66,6 +66,14 @@ Cloudflare Pages only supports `preview` and `production` named environments in 
 
 It writes generated resource metadata to `.cloudflare/resources.<env>.json`. Those files are ignored by git because they can contain account-specific identifiers.
 
+## Supabase Database
+
+If your data lives in Supabase Postgres, use Hyperdrive on `apps/runtime` and then scope access with a built-in `supabase-read` tool binding.
+
+- Recommended guide: [Supabase Access](/supabase)
+- Hyperdrive belongs on the runtime Worker, not on the agent itself.
+- Agent access should be narrowed by tool permissions and agent-tool bindings.
+
 ## Configure Admin API URL
 
 Set your Workers subdomain before provisioning/deploying if you want the admin config and Vite build to point to the deployed API automatically:

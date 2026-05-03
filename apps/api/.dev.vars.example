@@ -10,9 +10,11 @@ TELEGRAM_WEBHOOK_SECRET=replace-with-random-webhook-secret
 # Telegram bot token from BotFather.
 TELEGRAM_BOT_TOKEN=replace-with-telegram-bot-token
 
+# Optional SMSGate webhook signing key for validating inbound SMS webhooks.
+SMSGATE_WEBHOOK_SIGNING_KEY=
+
 # Optional future provider credentials.
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 GEMINI_API_KEY=
 GROQ_API_KEY=
-

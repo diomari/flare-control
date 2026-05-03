@@ -272,6 +272,61 @@ export const vectorIndexReferences = sqliteTable("vector_index_references", {
   memoryIdx: index("vector_refs_memory_idx").on(table.workspaceId, table.memoryId)
 }));
 
+export const knowledgeSources = sqliteTable("knowledge_sources", {
+  id: text("id").primaryKey(),
+  workspaceId,
+  provider: text("provider").notNull().default("cloudflare-ai-search"),
+  type: text("type").notNull(),
+  displayName: text("display_name").notNull(),
+  status: text("status").notNull().default("active"),
+  visibility: text("visibility").notNull().default("agent_shared"),
+  sourceUrl: text("source_url"),
+  fileName: text("file_name"),
+  mimeType: text("mime_type"),
+  fileR2Key: text("file_r2_key"),
+  aiSearchInstanceId: text("ai_search_instance_id").notNull(),
+  configJson: text("config_json").notNull().default("{}"),
+  syncStatus: text("sync_status").notNull().default("pending"),
+  lastSyncedAt: text("last_synced_at"),
+  lastIndexedAt: text("last_indexed_at"),
+  createdBy: text("created_by"),
+  ...timestamps
+}, table => ({
+  workspaceIdx: index("knowledge_sources_workspace_idx").on(table.workspaceId, table.status, table.updatedAt),
+  instanceIdx: uniqueIndex("knowledge_sources_workspace_instance_idx").on(table.workspaceId, table.aiSearchInstanceId),
+}));
+
+export const knowledgeBindings = sqliteTable("knowledge_bindings", {
+  id: text("id").primaryKey(),
+  workspaceId,
+  sourceId: text("source_id").notNull(),
+  agentId: text("agent_id").notNull(),
+  userId: text("user_id"),
+  visibility: text("visibility").notNull().default("agent_shared"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  ...timestamps,
+}, table => ({
+  agentIdx: index("knowledge_bindings_agent_idx").on(table.workspaceId, table.agentId, table.enabled, table.visibility),
+  userIdx: index("knowledge_bindings_user_idx").on(table.workspaceId, table.userId, table.enabled),
+}));
+
+export const knowledgeDocuments = sqliteTable("knowledge_documents", {
+  id: text("id").primaryKey(),
+  workspaceId,
+  sourceId: text("source_id").notNull(),
+  remoteItemId: text("remote_item_id").notNull(),
+  key: text("key").notNull(),
+  title: text("title"),
+  status: text("status").notNull().default("queued"),
+  chunkCount: integer("chunk_count"),
+  metadataJson: text("metadata_json").notNull().default("{}"),
+  lastSeenAt: text("last_seen_at"),
+  ...timestamps,
+}, table => ({
+  remoteIdx: uniqueIndex("knowledge_documents_remote_idx").on(table.sourceId, table.remoteItemId),
+  sourceIdx: index("knowledge_documents_source_idx").on(table.workspaceId, table.sourceId, table.status, table.updatedAt),
+}));
+
 export const files = sqliteTable("files", {
   id: text("id").primaryKey(),
   workspaceId,
@@ -309,6 +364,7 @@ export const messagingAccounts = sqliteTable("messaging_accounts", {
   externalAccountId: text("external_account_id"),
   status: text("status").notNull().default("active"),
   secretRef: text("secret_ref"),
+  configJson: text("config_json").notNull().default("{}"),
   ...timestamps
 }, table => ({
   platformIdx: index("messaging_accounts_platform_idx").on(table.workspaceId, table.platform)
@@ -341,6 +397,31 @@ export const telegramBindings = sqliteTable("telegram_bindings", {
 }, table => ({
   chatIdx: index("telegram_bindings_chat_idx").on(table.chatId, table.threadId),
   workspaceIdx: index("telegram_bindings_workspace_idx").on(table.workspaceId, table.enabled)
+}));
+
+export const inboundBindings = sqliteTable("inbound_bindings", {
+  id: text("id").primaryKey(),
+  workspaceId,
+  accountId: text("account_id").notNull(),
+  channelId: text("channel_id").notNull(),
+  agentId: text("agent_id").notNull(),
+  platform: text("platform").notNull(),
+  externalChannelId: text("external_channel_id").notNull(),
+  externalThreadId: text("external_thread_id").notNull().default(""),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  permissionsJson: text("permissions_json").notNull().default("[]"),
+  ...timestamps
+}, table => ({
+  lookupIdx: uniqueIndex("inbound_bindings_lookup_idx").on(
+    table.platform,
+    table.externalChannelId,
+    table.externalThreadId,
+  ),
+  workspaceIdx: index("inbound_bindings_workspace_idx").on(
+    table.workspaceId,
+    table.platform,
+    table.enabled,
+  ),
 }));
 
 export const messages = sqliteTable("messages", {

@@ -64,6 +64,7 @@ The shipped capabilities include:
 - Skill registry management plus tool registry management with agent-tool bindings.
 - Memory, messaging, and usage visibility in the admin console.
 - Telegram webhook ingestion, direct replies, quick acknowledgements, and reminder parsing for one-off and recurring reminders.
+- Self-hosted SMS ingestion and outbound delivery through SMSGate Private Server with bound sender-number access control.
 - Runtime tool execution for HTTP tools, remote MCP tools, and built-in web search.
 - Structured run tracing in R2 and vector indexing for memory retrieval.
 - Workspace-level runtime policy enforcement for allowed tools, domains, skills, runtime limits, and spend limits.

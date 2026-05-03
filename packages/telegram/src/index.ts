@@ -14,6 +14,7 @@ type TelegramMessage = {
 type TelegramUpdate = {
   update_id: number;
   message?: TelegramMessage;
+  edited_message?: TelegramMessage;
   callback_query?: {
     id: string;
     data?: string;
@@ -27,7 +28,7 @@ export class TelegramAdapter implements PlatformAdapter {
 
   async normalizeInbound(request: { json<T = unknown>(): Promise<T> }): Promise<InboundMessage> {
     const update = await request.json<TelegramUpdate>();
-    const message = update.message ?? update.callback_query?.message;
+    const message = update.message ?? update.edited_message ?? update.callback_query?.message;
     if (!message) {
       throw new Error("Unsupported Telegram update");
     }

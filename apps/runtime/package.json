@@ -13,7 +13,9 @@
     "@agentic/core": "workspace:*",
     "@agentic/observability": "workspace:*",
     "@agentic/providers": "workspace:*",
-    "@agentic/telegram": "workspace:*"
+    "@agentic/sms": "workspace:*",
+    "@agentic/telegram": "workspace:*",
+    "pg": "^8.16.3"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260424.0",

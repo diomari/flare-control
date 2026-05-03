@@ -6,20 +6,86 @@ export const JsonRecord = z.record(z.unknown());
 
 export const DEFAULT_AGENT_MODEL_PROVIDER = "workers-ai-gateway";
 export const DEFAULT_PROJECT_TIMEZONE = "Asia/Manila";
-export const AGENT_MODEL_NAME_OPTIONS = [
-  "@cf/google/gemma-4-26b-a4b-it",
-  "@cf/meta/llama-4-scout-17b-16e-instruct",
-  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-  "@hf/nousresearch/hermes-2-pro-mistral-7b",
-] as const;
+export type AgentModelMetadata = {
+  id: string;
+  label: string;
+  supportsNativeToolCalling: boolean;
+};
+
+export const AGENT_MODEL_OPTIONS = [
+  {
+    id: "@cf/google/gemma-4-26b-a4b-it",
+    label: "Google Gemma 4 26B",
+    supportsNativeToolCalling: true,
+  },
+  {
+    id: "@cf/meta/llama-4-scout-17b-16e-instruct",
+    label: "Meta Llama 4 Scout 17B",
+    supportsNativeToolCalling: true,
+  },
+  {
+    id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    label: "Meta Llama 3.3 70B Fast",
+    supportsNativeToolCalling: true,
+  },
+  {
+    id: "@cf/meta/llama-3.1-8b-instruct-fast",
+    label: "Meta Llama 3.1 8B Fast",
+    supportsNativeToolCalling: false,
+  },
+  {
+    id: "@cf/openai/gpt-oss-20b",
+    label: "OpenAI GPT-OSS 20B",
+    supportsNativeToolCalling: true,
+  },
+  {
+    id: "@cf/openai/gpt-oss-120b",
+    label: "OpenAI GPT-OSS 120B",
+    supportsNativeToolCalling: true,
+  },
+  {
+    id: "@cf/zai-org/glm-4.7-flash",
+    label: "Zhipu GLM 4.7 Flash",
+    supportsNativeToolCalling: true,
+  },
+  {
+    id: "@cf/nvidia/nemotron-3-120b-a12b",
+    label: "NVIDIA Nemotron 3 120B",
+    supportsNativeToolCalling: true,
+  },
+  {
+    id: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+    label: "DeepSeek R1 Distill Qwen 32B",
+    supportsNativeToolCalling: false,
+  },
+  {
+    id: "@hf/nousresearch/hermes-2-pro-mistral-7b",
+    label: "Nous Hermes 2 Pro Mistral 7B",
+    supportsNativeToolCalling: false,
+  },
+] as const satisfies readonly AgentModelMetadata[];
+export const AGENT_MODEL_NAME_OPTIONS = AGENT_MODEL_OPTIONS.map((model) => model.id) as [
+  (typeof AGENT_MODEL_OPTIONS)[number]["id"],
+  ...(typeof AGENT_MODEL_OPTIONS)[number]["id"][],
+];
 export const DEFAULT_AGENT_MODEL_NAME =
   "@cf/meta/llama-4-scout-17b-16e-instruct";
 export const AgentModelNameSchema = z.enum(AGENT_MODEL_NAME_OPTIONS);
 
+export function getAgentModelMetadata(modelName?: string): (typeof AGENT_MODEL_OPTIONS)[number] {
+  return AGENT_MODEL_OPTIONS.find((model) => model.id === modelName)
+    ?? AGENT_MODEL_OPTIONS.find((model) => model.id === DEFAULT_AGENT_MODEL_NAME)
+    ?? AGENT_MODEL_OPTIONS[0];
+}
+
+export function supportsNativeToolCalling(modelName?: string): boolean {
+  return getAgentModelMetadata(modelName).supportsNativeToolCalling;
+}
+
 export const RunInput = z.object({
   input: z.string().min(1),
   trigger: z
-    .enum(["manual", "telegram", "schedule", "webhook", "api"])
+    .enum(["manual", "telegram", "sms", "schedule", "webhook", "api"])
     .default("manual"),
   metadata: JsonRecord.default({}),
 });
@@ -40,8 +106,12 @@ export const AgentInput = z.object({
 });
 
 export const AgentModelUpdateInputSchema = z.object({
-  modelName: AgentModelNameSchema,
-});
+  modelName: AgentModelNameSchema.optional(),
+  permissions: z.array(z.string()).optional(),
+}).refine(
+  input => input.modelName !== undefined || input.permissions !== undefined,
+  { message: "At least one field must be provided" },
+);
 
 export const SkillInput = z.object({
   name: z.string().min(1).max(120),
@@ -64,7 +134,7 @@ export const SkillInput = z.object({
 export const ToolInput = z.object({
   name: z.string().min(1).max(120),
   slug: z.string().min(1).max(120),
-  type: z.enum(["http", "remote-mcp", "web-search"]),
+  type: z.enum(["http", "remote-mcp", "web-search", "supabase-read"]),
   config: JsonRecord.default({}),
   permissions: z.array(z.string()).default([]),
 });
@@ -73,6 +143,22 @@ export const ToolBindingInput = z.object({
   toolId: z.string().min(1),
   enabled: z.boolean().default(true),
   permissions: z.array(z.string()).default([]),
+});
+
+export const KnowledgeSourceTypeSchema = z.enum(["r2-upload", "website"]);
+export const KnowledgeVisibilitySchema = z.enum(["agent_shared", "user_private"]);
+export const KnowledgeProviderSchema = z.enum(["cloudflare-ai-search"]);
+
+export const KnowledgeSourceInput = z.object({
+  agentId: z.string().min(1),
+  type: KnowledgeSourceTypeSchema,
+  displayName: z.string().min(1).max(200),
+  visibility: KnowledgeVisibilitySchema,
+  websiteUrl: z.string().url().max(2000).optional(),
+  fileName: z.string().max(255).optional(),
+  mimeType: z.string().max(255).optional(),
+  userScope: z.enum(["self"]).optional(),
+  metadata: JsonRecord.default({}),
 });
 
 export const TaskStatusSchema = z.enum([
@@ -89,6 +175,7 @@ export const TaskDeliveryModeSchema = z.enum(["direct", "agent"]);
 
 export const AutomationTargetPlatformSchema = z.enum([
   "telegram",
+  "sms",
   "internal",
 ]);
 
@@ -163,6 +250,7 @@ export type AgentModelUpdateInput = z.infer<typeof AgentModelUpdateInputSchema>;
 export type SkillInput = z.infer<typeof SkillInput>;
 export type ToolInput = z.infer<typeof ToolInput>;
 export type ToolBindingInput = z.infer<typeof ToolBindingInput>;
+export type KnowledgeSourceInput = z.infer<typeof KnowledgeSourceInput>;
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 export type TaskDeliveryMode = z.infer<typeof TaskDeliveryModeSchema>;
 export type AutomationTargetPlatform = z.infer<typeof AutomationTargetPlatformSchema>;
@@ -171,12 +259,16 @@ export type TaskUpdateInput = z.infer<typeof TaskUpdateInput>;
 export type ScheduleInput = z.infer<typeof ScheduleInput>;
 export type ScheduleUpdateInput = z.infer<typeof ScheduleUpdateInput>;
 export type AgentModelProvider = z.infer<typeof AgentInput>["modelProvider"];
+export type KnowledgeSourceType = z.infer<typeof KnowledgeSourceTypeSchema>;
+export type KnowledgeVisibility = z.infer<typeof KnowledgeVisibilitySchema>;
+export type KnowledgeProvider = z.infer<typeof KnowledgeProviderSchema>;
 
 export type Permission =
   | "workspace.admin"
   | "agent.read"
   | "agent.write"
   | "agent.run"
+  | "supabase.read"
   | "run.inspect"
   | "approval.write"
   | "skill.manage"
@@ -204,7 +296,7 @@ export type RunStatus =
   | "cancelled"
   | "retried";
 
-export type ToolKind = "http" | "remote-mcp" | "web-search";
+export type ToolKind = "http" | "remote-mcp" | "web-search" | "supabase-read";
 
 export type ToolDefinition = {
   id: string;
@@ -249,6 +341,13 @@ export type ModelRequest = {
   }>;
   model: string;
   settings?: Record<string, unknown>;
+  tools?: ModelToolDefinition[];
+};
+
+export type ModelToolDefinition = {
+  name: string;
+  description: string;
+  inputSchema?: Record<string, unknown>;
 };
 
 export type ModelResponse = {
@@ -265,6 +364,7 @@ export type ModelResponse = {
 
 export type ModelChunk = {
   content?: string;
+  toolCalls?: ToolCall[];
   done?: boolean;
 };
 
@@ -304,6 +404,7 @@ export interface SkillRuntime {
 export type InboundMessage = {
   platform:
     | "telegram"
+    | "sms"
     | "discord"
     | "slack"
     | "whatsapp"

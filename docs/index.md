@@ -3,7 +3,7 @@ layout: home
 hero:
   name: Flare Control
   text: Cloudflare-Native Agent Orchestration Platform.
-  tagline: D1 control plane, queue runtime, durable workflows, Telegram, tools, skills, memory, and an admin dashboard.
+  tagline: D1 control plane, queue runtime, durable workflows, Telegram and SMS, tools, skills, memory, and an admin dashboard.
   actions:
     - theme: brand
       text: Get started
@@ -17,7 +17,7 @@ This documentation site reflects the current shipped state of the repo.
 
 ## What is included
 
-- A control-plane API for session bootstrap, workspace access, CRUD operations, run enqueueing, and Telegram webhook handling.
+- A control-plane API for session bootstrap, workspace access, CRUD operations, run enqueueing, and Telegram plus SMS webhook handling.
 - A queue-driven runtime for run execution, task and schedule dispatch, approvals, memory indexing, and outbound messaging.
 - A durable workflow layer for long-running runs that need approval waits or continuation.
 - A React admin dashboard for operational visibility across agents, runs, tasks, schedules, skills, tools, memory, messaging, usage, security, and settings.
@@ -26,8 +26,10 @@ This documentation site reflects the current shipped state of the repo.
 
 1. Read [Getting Started](/getting-started) to install dependencies and boot the repo locally.
 2. Read [Cloudflare Resources](/cloudflare-resources) to provision D1, R2, Queues, Vectorize, Pages, and Workflow bindings.
-3. Read [Telegram](/telegram) if you want the bot webhook, reminder parsing, and smoke test path.
-4. Read [API Reference](/api-reference) if you need the current route surface.
+3. Read [Supabase Access](/supabase) if you need to connect Supabase through Hyperdrive and keep access agent-scoped.
+4. Read [Telegram](/telegram) if you want the bot webhook, reminder parsing, and smoke test path.
+5. Read [SMS](/sms) if you want self-hosted two-way SMS delivery through SMSGate Private Server.
+6. Read [API Reference](/api-reference) if you need the current route surface.
 
 ## Current scope
 

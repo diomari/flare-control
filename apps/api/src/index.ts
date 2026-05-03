@@ -1,6 +1,7 @@
-import { AgentInput, AgentModelUpdateInputSchema, DEFAULT_AGENT_SYSTEM_PROMPT, RunInput, ScheduleInput, ScheduleUpdateInput, TaskInput, TaskUpdateInput, SkillInput, ToolBindingInput, ToolInput, computeNextCronOccurrence, hasPermission, newId, nowIso } from "@agentic/core";
+import { AgentInput, AgentModelUpdateInputSchema, DEFAULT_AGENT_SYSTEM_PROMPT, KnowledgeSourceInput, RunInput, ScheduleInput, ScheduleUpdateInput, TaskInput, TaskUpdateInput, SkillInput, ToolBindingInput, ToolInput, computeNextCronOccurrence, hasPermission, newId, nowIso } from "@agentic/core";
 import type { AuthContext } from "@agentic/core";
 import { log } from "@agentic/observability";
+import { normalizeSmsPhoneNumber, SmsAdapter, verifySmsGateSignature } from "@agentic/sms";
 import { TelegramAdapter, verifyTelegramSecret } from "@agentic/telegram";
 import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
@@ -12,6 +13,7 @@ import { z } from "zod";
 type Env = {
   DB: D1Database;
   OBJECTS: R2Bucket;
+  AI_SEARCH: AiSearchNamespace;
   WEBHOOK_EVENTS: Queue;
   AGENT_RUNS: Queue;
   MEMORY_INDEX: Queue;
@@ -21,11 +23,34 @@ type Env = {
   DEFAULT_WORKSPACE_NAME: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   TELEGRAM_BOT_TOKEN?: string;
+  SMSGATE_WEBHOOK_SIGNING_KEY?: string;
 };
 
 type Bindings = { Bindings: Env; Variables: { auth: AuthContext } };
 
 const app = new Hono<Bindings>();
+
+const MessagingAccountInput = z.object({
+  platform: z.enum(["sms"]),
+  displayName: z.string().min(1).max(120),
+  deviceId: z.string().min(1).max(160),
+  simNumber: z.number().int().min(1).max(8).optional(),
+});
+
+const MessagingChannelInput = z.object({
+  accountId: z.string().min(1).max(120),
+  platform: z.enum(["sms"]),
+  externalChannelId: z.string().min(1).max(120),
+  name: z.string().min(1).max(120),
+});
+
+const InboundBindingInput = z.object({
+  accountId: z.string().min(1).max(120),
+  channelId: z.string().min(1).max(120),
+  agentId: z.string().min(1).max(120),
+  platform: z.enum(["sms"]),
+  externalChannelId: z.string().min(1).max(120),
+});
 
 app.use("*", cors());
 
@@ -37,7 +62,10 @@ app.get("/api/auth/session", async c => {
 });
 
 app.use("/api/*", async (c, next) => {
-  if (c.req.path === "/api/integrations/telegram/webhook") {
+  if (
+    c.req.path === "/api/integrations/telegram/webhook"
+    || c.req.path === "/api/integrations/sms/webhook"
+  ) {
     return next();
   }
   const auth = await ensureSession(c.env.DB, c.req.raw, c.env.DEFAULT_WORKSPACE_NAME);
@@ -86,6 +114,15 @@ app.get("/api/workspaces/:workspaceId/agents", async c => {
       a.active_version_id,
       av.model_name,
       av.model_provider,
+      av.permissions_json,
+      (
+        SELECT COUNT(*)
+        FROM agent_tools at
+        WHERE at.workspace_id = a.workspace_id
+          AND at.agent_id = a.id
+          AND at.enabled = 1
+          AND at.deleted_at IS NULL
+      ) AS tool_binding_count,
       a.created_at,
       a.updated_at
     FROM agents a
@@ -94,7 +131,12 @@ app.get("/api/workspaces/:workspaceId/agents", async c => {
     ORDER BY a.updated_at DESC
     LIMIT 100
   `).bind(c.req.param("workspaceId")).all();
-  return c.json({ agents: rows.results ?? [] });
+  return c.json({
+    agents: (rows.results ?? []).map(row => ({
+      ...row,
+      permissions: parseJsonArray(row.permissions_json)
+    }))
+  });
 });
 
 app.post("/api/workspaces/:workspaceId/agents", zValidator("json", AgentInput), async c => {
@@ -148,7 +190,14 @@ app.get("/api/workspaces/:workspaceId/agents/:agentId", async c => {
     WHERE a.workspace_id = ? AND a.id = ? AND a.deleted_at IS NULL
   `).bind(auth.workspaceId, c.req.param("agentId")).first();
   if (!agent) throw new HTTPException(404, { message: "Agent not found" });
-  return c.json({ agent });
+  return c.json({
+    agent: {
+      ...agent,
+      model_settings: parseJsonRecord(agent.model_settings_json),
+      memory_settings: parseJsonRecord(agent.memory_settings_json),
+      permissions: parseJsonArray(agent.permissions_json)
+    }
+  });
 });
 
 app.patch("/api/workspaces/:workspaceId/agents/:agentId", zValidator("json", AgentModelUpdateInputSchema), async c => {
@@ -169,6 +218,8 @@ app.patch("/api/workspaces/:workspaceId/agents/:agentId", zValidator("json", Age
 
   const nextVersion = Number(agent.version ?? 1) + 1;
   const versionId = newId("agentver");
+  const nextModelName = input.modelName ?? agent.model_name;
+  const nextPermissions = input.permissions ? JSON.stringify(input.permissions) : (agent.permissions_json ?? "[]");
 
   await c.env.DB.batch([
     c.env.DB.prepare(`
@@ -185,10 +236,10 @@ app.patch("/api/workspaces/:workspaceId/agents/:agentId", zValidator("json", Age
       agent.instructions ?? "",
       agent.system_prompt ?? DEFAULT_AGENT_SYSTEM_PROMPT,
       agent.model_provider ?? "workers-ai-gateway",
-      input.modelName,
+      nextModelName,
       agent.model_settings_json ?? "{}",
       agent.memory_settings_json ?? "{}",
-      agent.permissions_json ?? "[]",
+      nextPermissions,
       agent.created_by ?? auth.userId,
       now
     ),
@@ -200,7 +251,13 @@ app.patch("/api/workspaces/:workspaceId/agents/:agentId", zValidator("json", Age
     audit(c.env.DB, auth, "agent.update", "agent", c.req.param("agentId"), c.req.raw)
   ]);
 
-  return c.json({ agentId: c.req.param("agentId"), activeVersionId: versionId, status: "updated", modelName: input.modelName });
+  return c.json({
+    agentId: c.req.param("agentId"),
+    activeVersionId: versionId,
+    status: "updated",
+    modelName: nextModelName,
+    permissions: parseJsonArray(nextPermissions)
+  });
 });
 
 app.post("/api/workspaces/:workspaceId/agents/:agentId/memory/clear", async c => {
@@ -1148,6 +1205,283 @@ app.delete("/api/workspaces/:workspaceId/agents/:agentId/tools/:toolId", async c
   return c.json({ agentId: c.req.param("agentId"), toolId: c.req.param("toolId"), status: "unbound" });
 });
 
+app.get("/api/workspaces/:workspaceId/knowledge-sources", async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "memory.manage");
+  const rows = await c.env.DB.prepare(`
+    SELECT
+      ks.id,
+      ks.provider,
+      ks.type,
+      ks.display_name,
+      ks.status,
+      ks.visibility,
+      ks.source_url,
+      ks.file_name,
+      ks.mime_type,
+      ks.ai_search_instance_id,
+      ks.sync_status,
+      ks.last_synced_at,
+      ks.last_indexed_at,
+      ks.created_at,
+      ks.updated_at,
+      kb.agent_id,
+      kb.user_id,
+      kb.enabled,
+      a.name AS agent_name,
+      (
+        SELECT COUNT(*)
+        FROM knowledge_documents kd
+        WHERE kd.source_id = ks.id AND kd.deleted_at IS NULL
+      ) AS document_count
+    FROM knowledge_sources ks
+    JOIN knowledge_bindings kb ON kb.source_id = ks.id
+    LEFT JOIN agents a ON a.id = kb.agent_id
+    WHERE ks.workspace_id = ? AND ks.deleted_at IS NULL AND kb.deleted_at IS NULL
+    ORDER BY ks.updated_at DESC
+    LIMIT 100
+  `).bind(auth.workspaceId).all<Record<string, unknown>>();
+  return c.json({ knowledgeSources: rows.results ?? [] });
+});
+
+app.get("/api/workspaces/:workspaceId/knowledge-sources/:sourceId", async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "memory.manage");
+  const source = await c.env.DB.prepare(`
+    SELECT
+      ks.*,
+      kb.agent_id,
+      kb.user_id,
+      kb.enabled,
+      a.name AS agent_name
+    FROM knowledge_sources ks
+    JOIN knowledge_bindings kb ON kb.source_id = ks.id
+    LEFT JOIN agents a ON a.id = kb.agent_id
+    WHERE ks.workspace_id = ? AND ks.id = ? AND ks.deleted_at IS NULL AND kb.deleted_at IS NULL
+    LIMIT 1
+  `).bind(auth.workspaceId, c.req.param("sourceId")).first<Record<string, unknown>>();
+  if (!source) throw new HTTPException(404, { message: "Knowledge source not found" });
+
+  const documents = await c.env.DB.prepare(`
+    SELECT id, remote_item_id, key, title, status, chunk_count, metadata_json, last_seen_at, created_at, updated_at
+    FROM knowledge_documents
+    WHERE workspace_id = ? AND source_id = ? AND deleted_at IS NULL
+    ORDER BY updated_at DESC
+    LIMIT 100
+  `).bind(auth.workspaceId, c.req.param("sourceId")).all<Record<string, unknown>>();
+
+  return c.json({
+    knowledgeSource: {
+      ...source,
+      config: parseJsonRecord(source.config_json),
+    },
+    documents: (documents.results ?? []).map((row) => ({
+      ...row,
+      metadata: parseJsonRecord(row.metadata_json),
+    })),
+  });
+});
+
+app.post("/api/workspaces/:workspaceId/knowledge-sources", async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "memory.manage");
+  const { input, file } = await parseKnowledgeSourceCreateRequest(c);
+  const now = nowIso();
+  const sourceId = newId("ksrc");
+  const bindingId = newId("kbind");
+  const userId = input.visibility === "user_private" ? auth.userId : null;
+  const instanceId = sourceId.toLowerCase();
+
+  const agent = await c.env.DB.prepare(`
+    SELECT id
+    FROM agents
+    WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL
+    LIMIT 1
+  `).bind(auth.workspaceId, input.agentId).first<{ id: string }>();
+  if (!agent) throw new HTTPException(404, { message: "Agent not found" });
+
+  let sourceUrl: string | null = null;
+  let fileName: string | null = input.fileName ?? null;
+  let mimeType: string | null = input.mimeType ?? null;
+  let fileR2Key: string | null = null;
+  let syncStatus = "pending";
+  let lastIndexedAt: string | null = null;
+
+  const instance = await c.env.AI_SEARCH.create(buildAiSearchConfig(instanceId, input));
+  if (input.type === "website") {
+    sourceUrl = input.websiteUrl ?? null;
+    await instance.jobs.create({
+      description: `Initial sync for ${input.displayName}`,
+    });
+    syncStatus = "syncing";
+  } else {
+    if (!file) throw new HTTPException(400, { message: "A file is required for upload sources" });
+    fileName = file.name;
+    mimeType = file.type || mimeType;
+    fileR2Key = knowledgeFileKey(auth.workspaceId, sourceId, file.name);
+    const uploadContent = await file.arrayBuffer();
+    await c.env.OBJECTS.put(fileR2Key, uploadContent, {
+      httpMetadata: mimeType ? { contentType: mimeType } : undefined,
+    });
+    const item = await instance.items.uploadAndPoll(file.name, bufferToStream(uploadContent), {
+      metadata: buildKnowledgeItemMetadata(auth.workspaceId, input.agentId, sourceId, input.visibility, userId),
+    });
+    syncStatus = item.status ?? "completed";
+    lastIndexedAt = item.status === "completed" ? now : null;
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(`
+      INSERT INTO knowledge_sources (
+        id, workspace_id, provider, type, display_name, status, visibility, source_url, file_name, mime_type,
+        file_r2_key, ai_search_instance_id, config_json, sync_status, last_synced_at, last_indexed_at,
+        created_by, created_at, updated_at
+      ) VALUES (?, ?, 'cloudflare-ai-search', ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      sourceId,
+      auth.workspaceId,
+      input.type,
+      input.displayName,
+      input.visibility,
+      sourceUrl,
+      fileName,
+      mimeType,
+      fileR2Key,
+      instanceId,
+      JSON.stringify(input.metadata ?? {}),
+      syncStatus,
+      now,
+      lastIndexedAt,
+      auth.userId,
+      now,
+      now,
+    ),
+    c.env.DB.prepare(`
+      INSERT INTO knowledge_bindings (
+        id, workspace_id, source_id, agent_id, user_id, visibility, enabled, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).bind(
+      bindingId,
+      auth.workspaceId,
+      sourceId,
+      input.agentId,
+      userId,
+      input.visibility,
+      now,
+      now,
+    ),
+    audit(c.env.DB, auth, "knowledge.create", "knowledge_source", sourceId, c.req.raw),
+  ]);
+
+  try {
+    await syncKnowledgeDocumentsFromInstance(c.env.DB, auth.workspaceId, sourceId, instance);
+  } catch (error) {
+    log("warn", "knowledge.document_sync_failed", {
+      workspaceId: auth.workspaceId,
+      sourceId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  return c.json({
+    knowledgeSourceId: sourceId,
+    bindingId,
+    status: "created",
+  }, 201);
+});
+
+app.post("/api/workspaces/:workspaceId/knowledge-sources/:sourceId/sync", async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "memory.manage");
+  const source = await loadKnowledgeSource(c.env.DB, auth.workspaceId, c.req.param("sourceId"));
+  if (!source) throw new HTTPException(404, { message: "Knowledge source not found" });
+
+  const instance = c.env.AI_SEARCH.get(String(source.ai_search_instance_id));
+  const now = nowIso();
+  let syncStatus = "syncing";
+  let lastIndexedAt: string | null = null;
+
+  if (source.type === "website") {
+    await instance.jobs.create({
+      description: `Manual sync for ${source.display_name}`,
+    });
+  } else {
+    const fileR2Key = typeof source.file_r2_key === "string" ? source.file_r2_key : "";
+    const fileName = typeof source.file_name === "string" ? source.file_name : "knowledge-upload";
+    if (!fileR2Key) throw new HTTPException(400, { message: "Knowledge source is missing its uploaded file reference" });
+    const object = await c.env.OBJECTS.get(fileR2Key);
+    if (!object) throw new HTTPException(404, { message: "Original uploaded file is missing from R2" });
+    const upload = await instance.items.uploadAndPoll(fileName, bufferToStream(await object.arrayBuffer()), {
+      metadata: buildKnowledgeItemMetadata(
+        auth.workspaceId,
+        String(source.agent_id),
+        c.req.param("sourceId"),
+        String(source.visibility) === "user_private" ? "user_private" : "agent_shared",
+        typeof source.user_id === "string" ? source.user_id : null,
+      ),
+    });
+    syncStatus = upload.status ?? "completed";
+    lastIndexedAt = upload.status === "completed" ? now : null;
+  }
+
+  try {
+    await syncKnowledgeDocumentsFromInstance(c.env.DB, auth.workspaceId, c.req.param("sourceId"), instance);
+  } catch (error) {
+    log("warn", "knowledge.document_sync_failed", {
+      workspaceId: auth.workspaceId,
+      sourceId: c.req.param("sourceId"),
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+  await c.env.DB.prepare(`
+    UPDATE knowledge_sources
+    SET sync_status = ?, last_synced_at = ?, last_indexed_at = COALESCE(?, last_indexed_at), updated_at = ?
+    WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL
+  `).bind(syncStatus, now, lastIndexedAt, now, auth.workspaceId, c.req.param("sourceId")).run();
+  await audit(c.env.DB, auth, "knowledge.sync", "knowledge_source", c.req.param("sourceId"), c.req.raw).run();
+
+  return c.json({ sourceId: c.req.param("sourceId"), status: syncStatus });
+});
+
+app.delete("/api/workspaces/:workspaceId/knowledge-sources/:sourceId", async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "memory.manage");
+  const source = await loadKnowledgeSource(c.env.DB, auth.workspaceId, c.req.param("sourceId"));
+  if (!source) throw new HTTPException(404, { message: "Knowledge source not found" });
+  const now = nowIso();
+
+  try {
+    await c.env.AI_SEARCH.delete(String(source.ai_search_instance_id));
+  } catch {
+    // Best effort. The local source record is still the source of truth for admin visibility.
+  }
+
+  if (typeof source.file_r2_key === "string" && source.file_r2_key) {
+    await c.env.OBJECTS.delete(source.file_r2_key);
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(`
+      UPDATE knowledge_sources
+      SET deleted_at = ?, updated_at = ?
+      WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL
+    `).bind(now, now, auth.workspaceId, c.req.param("sourceId")),
+    c.env.DB.prepare(`
+      UPDATE knowledge_bindings
+      SET deleted_at = ?, updated_at = ?
+      WHERE workspace_id = ? AND source_id = ? AND deleted_at IS NULL
+    `).bind(now, now, auth.workspaceId, c.req.param("sourceId")),
+    c.env.DB.prepare(`
+      UPDATE knowledge_documents
+      SET deleted_at = ?, updated_at = ?
+      WHERE workspace_id = ? AND source_id = ? AND deleted_at IS NULL
+    `).bind(now, now, auth.workspaceId, c.req.param("sourceId")),
+    audit(c.env.DB, auth, "knowledge.delete", "knowledge_source", c.req.param("sourceId"), c.req.raw),
+  ]);
+
+  return c.json({ sourceId: c.req.param("sourceId"), status: "deleted" });
+});
+
 app.get("/api/workspaces/:workspaceId/memory", async c => {
   const auth = requireWorkspace(c);
   requirePermission(auth, "memory.manage");
@@ -1185,6 +1519,224 @@ app.post("/api/workspaces/:workspaceId/approvals/:approvalId/deny", async c => {
   return c.json({ approvalId: c.req.param("approvalId"), status: "denied" });
 });
 
+app.get("/api/workspaces/:workspaceId/messaging/config", async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "integration.manage");
+  const [accounts, channels, bindings] = await Promise.all([
+    c.env.DB.prepare(`
+      SELECT id, workspace_id, platform, display_name, external_account_id, status, secret_ref, config_json, created_at, updated_at
+      FROM messaging_accounts
+      WHERE workspace_id = ? AND deleted_at IS NULL
+      ORDER BY created_at DESC
+    `).bind(auth.workspaceId).all<Record<string, unknown>>(),
+    c.env.DB.prepare(`
+      SELECT id, workspace_id, account_id, platform, external_channel_id, name, permissions_json, created_at, updated_at
+      FROM messaging_channels
+      WHERE workspace_id = ? AND deleted_at IS NULL
+      ORDER BY created_at DESC
+    `).bind(auth.workspaceId).all<Record<string, unknown>>(),
+    c.env.DB.prepare(`
+      SELECT b.id, b.workspace_id, b.account_id, b.channel_id, b.agent_id, b.platform, b.external_channel_id,
+             b.external_thread_id, b.enabled, b.permissions_json, b.created_at, b.updated_at,
+             a.name AS agent_name, mc.name AS channel_name
+      FROM inbound_bindings b
+      LEFT JOIN agents a ON a.id = b.agent_id
+      LEFT JOIN messaging_channels mc ON mc.id = b.channel_id
+      WHERE b.workspace_id = ? AND b.deleted_at IS NULL
+      ORDER BY b.created_at DESC
+    `).bind(auth.workspaceId).all<Record<string, unknown>>(),
+  ]);
+  return c.json({
+    accounts: (accounts.results ?? []).map(row => ({
+      ...row,
+      config: parseJsonRecord(row.config_json),
+    })),
+    channels: (channels.results ?? []).map(row => ({
+      ...row,
+      permissions: parseJsonArray(row.permissions_json),
+    })),
+    bindings: (bindings.results ?? []).map(row => ({
+      ...row,
+      permissions: parseJsonArray(row.permissions_json),
+    })),
+  });
+});
+
+app.post("/api/workspaces/:workspaceId/messaging/accounts", zValidator("json", MessagingAccountInput), async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "integration.manage");
+  const input = c.req.valid("json");
+  const now = nowIso();
+  const accountId = newId("msgacct");
+  await c.env.DB.batch([
+    c.env.DB.prepare(`
+      INSERT INTO messaging_accounts (
+        id, workspace_id, platform, display_name, external_account_id, status, secret_ref, config_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'active', 'SMSGATE', ?, ?, ?)
+    `).bind(
+      accountId,
+      auth.workspaceId,
+      input.platform,
+      input.displayName,
+      input.deviceId,
+      JSON.stringify({
+        deviceId: input.deviceId,
+        simNumber: input.simNumber ?? null,
+      }),
+      now,
+      now,
+    ),
+    audit(c.env.DB, auth, "messaging.account.create", "messaging_account", accountId, c.req.raw),
+  ]);
+  return c.json({ accountId, status: "created" }, 201);
+});
+
+app.delete("/api/workspaces/:workspaceId/messaging/accounts/:accountId", async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "integration.manage");
+  const accountId = c.req.param("accountId");
+  const now = nowIso();
+  await c.env.DB.batch([
+    c.env.DB.prepare(`
+      UPDATE inbound_bindings
+      SET deleted_at = COALESCE(deleted_at, ?), updated_at = ?
+      WHERE workspace_id = ? AND account_id = ? AND deleted_at IS NULL
+    `).bind(now, now, auth.workspaceId, accountId),
+    c.env.DB.prepare(`
+      UPDATE messaging_channels
+      SET deleted_at = COALESCE(deleted_at, ?), updated_at = ?
+      WHERE workspace_id = ? AND account_id = ? AND deleted_at IS NULL
+    `).bind(now, now, auth.workspaceId, accountId),
+    c.env.DB.prepare(`
+      UPDATE messaging_accounts
+      SET deleted_at = COALESCE(deleted_at, ?), updated_at = ?
+      WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL
+    `).bind(now, now, auth.workspaceId, accountId),
+    audit(c.env.DB, auth, "messaging.account.delete", "messaging_account", accountId, c.req.raw),
+  ]);
+  return c.json({ accountId, status: "deleted" });
+});
+
+app.post("/api/workspaces/:workspaceId/messaging/channels", zValidator("json", MessagingChannelInput), async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "integration.manage");
+  const input = c.req.valid("json");
+  const now = nowIso();
+  const account = await c.env.DB.prepare(`
+    SELECT id
+    FROM messaging_accounts
+    WHERE workspace_id = ? AND id = ? AND platform = ? AND deleted_at IS NULL
+  `).bind(auth.workspaceId, input.accountId, input.platform).first<{ id: string }>();
+  if (!account) {
+    throw new HTTPException(404, { message: "Messaging account not found" });
+  }
+  const channelId = newId("msgchan");
+  await c.env.DB.batch([
+    c.env.DB.prepare(`
+      INSERT INTO messaging_channels (
+        id, workspace_id, account_id, platform, external_channel_id, name, permissions_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, '["agent.run"]', ?, ?)
+    `).bind(
+      channelId,
+      auth.workspaceId,
+      input.accountId,
+      input.platform,
+      normalizePlatformExternalChannelId(input.platform, input.externalChannelId),
+      input.name,
+      now,
+      now,
+    ),
+    audit(c.env.DB, auth, "messaging.channel.create", "messaging_channel", channelId, c.req.raw),
+  ]);
+  return c.json({ channelId, status: "created" }, 201);
+});
+
+app.delete("/api/workspaces/:workspaceId/messaging/channels/:channelId", async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "integration.manage");
+  const channelId = c.req.param("channelId");
+  const now = nowIso();
+  await c.env.DB.batch([
+    c.env.DB.prepare(`
+      UPDATE inbound_bindings
+      SET deleted_at = COALESCE(deleted_at, ?), updated_at = ?
+      WHERE workspace_id = ? AND channel_id = ? AND deleted_at IS NULL
+    `).bind(now, now, auth.workspaceId, channelId),
+    c.env.DB.prepare(`
+      UPDATE messaging_channels
+      SET deleted_at = COALESCE(deleted_at, ?), updated_at = ?
+      WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL
+    `).bind(now, now, auth.workspaceId, channelId),
+    audit(c.env.DB, auth, "messaging.channel.delete", "messaging_channel", channelId, c.req.raw),
+  ]);
+  return c.json({ channelId, status: "deleted" });
+});
+
+app.post("/api/workspaces/:workspaceId/messaging/bindings", zValidator("json", InboundBindingInput), async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "integration.manage");
+  const input = c.req.valid("json");
+  const now = nowIso();
+  const [account, channel, agent] = await Promise.all([
+    c.env.DB.prepare(`
+      SELECT id
+      FROM messaging_accounts
+      WHERE workspace_id = ? AND id = ? AND platform = ? AND deleted_at IS NULL
+    `).bind(auth.workspaceId, input.accountId, input.platform).first<{ id: string }>(),
+    c.env.DB.prepare(`
+      SELECT id
+      FROM messaging_channels
+      WHERE workspace_id = ? AND id = ? AND account_id = ? AND platform = ? AND deleted_at IS NULL
+    `).bind(auth.workspaceId, input.channelId, input.accountId, input.platform).first<{ id: string }>(),
+    c.env.DB.prepare(`
+      SELECT id
+      FROM agents
+      WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL
+    `).bind(auth.workspaceId, input.agentId).first<{ id: string }>(),
+  ]);
+  if (!account) throw new HTTPException(404, { message: "Messaging account not found" });
+  if (!channel) throw new HTTPException(404, { message: "Messaging channel not found" });
+  if (!agent) throw new HTTPException(404, { message: "Agent not found" });
+
+  const bindingId = newId("msgbind");
+  await c.env.DB.batch([
+    c.env.DB.prepare(`
+      INSERT INTO inbound_bindings (
+        id, workspace_id, account_id, channel_id, agent_id, platform, external_channel_id,
+        external_thread_id, enabled, permissions_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, '', 1, '["agent.run"]', ?, ?)
+    `).bind(
+      bindingId,
+      auth.workspaceId,
+      input.accountId,
+      input.channelId,
+      input.agentId,
+      input.platform,
+      normalizePlatformExternalChannelId(input.platform, input.externalChannelId),
+      now,
+      now,
+    ),
+    audit(c.env.DB, auth, "messaging.binding.create", "inbound_binding", bindingId, c.req.raw),
+  ]);
+  return c.json({ bindingId, status: "created" }, 201);
+});
+
+app.delete("/api/workspaces/:workspaceId/messaging/bindings/:bindingId", async c => {
+  const auth = requireWorkspace(c);
+  requirePermission(auth, "integration.manage");
+  const bindingId = c.req.param("bindingId");
+  const now = nowIso();
+  await c.env.DB.batch([
+    c.env.DB.prepare(`
+      UPDATE inbound_bindings
+      SET deleted_at = COALESCE(deleted_at, ?), updated_at = ?
+      WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL
+    `).bind(now, now, auth.workspaceId, bindingId),
+    audit(c.env.DB, auth, "messaging.binding.delete", "inbound_binding", bindingId, c.req.raw),
+  ]);
+  return c.json({ bindingId, status: "deleted" });
+});
+
 app.get("/api/workspaces/:workspaceId/messages", async c => {
   const auth = requireWorkspace(c);
   requirePermission(auth, "integration.manage");
@@ -1201,13 +1753,11 @@ app.post("/api/integrations/telegram/webhook", async c => {
 
   const adapter = new TelegramAdapter(c.env.TELEGRAM_BOT_TOKEN);
   const inbound = await adapter.normalizeInbound(c.req.raw.clone());
-  const binding = await c.env.DB.prepare(`
-    SELECT tb.*, mc.id AS channel_id
-    FROM telegram_bindings tb
-    JOIN messaging_channels mc ON mc.id = tb.channel_id
-    WHERE tb.chat_id = ? AND tb.enabled = 1
-    LIMIT 1
-  `).bind(inbound.channelExternalId).first<Record<string, string>>();
+  const binding = await resolveInboundBinding(
+    c.env.DB,
+    "telegram",
+    inbound.channelExternalId,
+  );
 
   if (!binding) {
     log("warn", "telegram.unbound_chat", { chatId: inbound.channelExternalId });
@@ -1215,47 +1765,39 @@ app.post("/api/integrations/telegram/webhook", async c => {
     return c.json({ ok: true, ignored: "unbound_chat" });
   }
 
-  const messageId = newId("msg");
-  const now = nowIso();
-  const rawKey = `workspaces/${binding.workspace_id}/messages/${binding.channel_id}/${messageId}/raw.json`;
-  await c.env.OBJECTS.put(rawKey, JSON.stringify(inbound.raw), { httpMetadata: { contentType: "application/json" } });
-  await c.env.DB.prepare(`
-    INSERT OR IGNORE INTO messages (
-      id, workspace_id, platform, channel_id, direction, external_message_id, sender_external_id,
-      summary, raw_r2_key, idempotency_key, created_at
-    ) VALUES (?, ?, 'telegram', ?, 'inbound', ?, ?, ?, ?, ?, ?)
-  `).bind(
-    messageId,
-    binding.workspace_id,
-    binding.channel_id,
-    inbound.externalMessageId,
-    inbound.senderExternalId,
-    inbound.text.slice(0, 500),
-    rawKey,
-    `telegram:${inbound.externalMessageId}`,
-    now
-  ).run();
+  await persistInboundMessage(c.env, inbound, binding);
 
-  await c.env.WEBHOOK_EVENTS.send({
-    type: "telegram.message",
-    workspaceId: binding.workspace_id,
-    agentId: binding.agent_id,
-    channelId: binding.channel_id,
-    messageId,
-    text: inbound.text,
-    channelExternalId: inbound.channelExternalId
+  return c.json({ ok: true });
+});
+
+app.post("/api/integrations/sms/webhook", async c => {
+  const rawBody = await c.req.raw.clone().text();
+  const verified = await verifySmsGateSignature(
+    c.req.raw,
+    rawBody,
+    c.env.SMSGATE_WEBHOOK_SIGNING_KEY,
+  );
+  if (!verified) {
+    throw new HTTPException(401, { message: "Invalid SMSGate webhook signature" });
+  }
+
+  const adapter = new SmsAdapter();
+  const inbound = await adapter.normalizeInbound({
+    async json<T = unknown>(): Promise<T> {
+      return JSON.parse(rawBody) as T;
+    },
   });
-  await c.env.DB.prepare(`
-    INSERT INTO queue_jobs (id, workspace_id, queue_name, run_id, status, payload_json, created_at, updated_at)
-    VALUES (?, ?, 'webhook-events', NULL, 'queued', ?, ?, ?)
-  `).bind(
-    newId("qjob"),
-    binding.workspace_id,
-    JSON.stringify({ type: "telegram.message", messageId, channelExternalId: inbound.channelExternalId }),
-    now,
-    now
-  ).run();
+  const binding = await resolveInboundBinding(
+    c.env.DB,
+    "sms",
+    inbound.channelExternalId,
+  );
+  if (!binding) {
+    log("warn", "sms.unbound_sender", { sender: inbound.channelExternalId });
+    return c.json({ ok: true, ignored: "unbound_sender" });
+  }
 
+  await persistInboundMessage(c.env, inbound, binding);
   return c.json({ ok: true });
 });
 
@@ -1272,6 +1814,95 @@ app.get("/api/workspaces/:workspaceId/usage", async c => {
   `).bind(auth.workspaceId).all();
   return c.json({ usage: rows.results ?? [] });
 });
+
+async function resolveInboundBinding(
+  db: D1Database,
+  platform: "telegram" | "sms",
+  externalChannelId: string,
+): Promise<Record<string, string> | null> {
+  const normalizedExternalChannelId = normalizePlatformExternalChannelId(
+    platform,
+    externalChannelId,
+  );
+  const genericBinding = await db.prepare(`
+    SELECT b.workspace_id, b.agent_id, b.channel_id, b.account_id
+    FROM inbound_bindings b
+    JOIN messaging_channels mc ON mc.id = b.channel_id
+    WHERE b.platform = ? AND b.external_channel_id = ? AND b.enabled = 1 AND b.deleted_at IS NULL
+      AND mc.deleted_at IS NULL
+    LIMIT 1
+  `).bind(platform, normalizedExternalChannelId).first<Record<string, string>>();
+  if (genericBinding) return genericBinding;
+  if (platform !== "telegram") return null;
+
+  return db.prepare(`
+    SELECT tb.workspace_id, tb.agent_id, mc.id AS channel_id, tb.account_id
+    FROM telegram_bindings tb
+    JOIN messaging_channels mc ON mc.id = tb.channel_id
+    WHERE tb.chat_id = ? AND tb.enabled = 1 AND tb.deleted_at IS NULL
+      AND mc.deleted_at IS NULL
+    LIMIT 1
+  `).bind(externalChannelId).first<Record<string, string>>();
+}
+
+async function persistInboundMessage(
+  env: Env,
+  inbound: {
+    platform: string;
+    externalMessageId: string;
+    senderExternalId: string;
+    channelExternalId: string;
+    text: string;
+    raw: unknown;
+  },
+  binding: Record<string, string>,
+): Promise<void> {
+  const messageId = newId("msg");
+  const now = nowIso();
+  const rawKey = `workspaces/${binding.workspace_id}/messages/${binding.channel_id}/${messageId}/raw.json`;
+  await env.OBJECTS.put(rawKey, JSON.stringify(inbound.raw), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  await env.DB.prepare(`
+    INSERT OR IGNORE INTO messages (
+      id, workspace_id, platform, channel_id, direction, external_message_id, sender_external_id,
+      summary, raw_r2_key, idempotency_key, created_at
+    ) VALUES (?, ?, ?, ?, 'inbound', ?, ?, ?, ?, ?, ?)
+  `).bind(
+    messageId,
+    binding.workspace_id,
+    inbound.platform,
+    binding.channel_id,
+    inbound.externalMessageId,
+    inbound.senderExternalId,
+    inbound.text.slice(0, 500),
+    rawKey,
+    `${inbound.platform}:${inbound.externalMessageId}`,
+    now,
+  ).run();
+
+  const payload = {
+    type: "inbound.message",
+    platform: inbound.platform,
+    workspaceId: binding.workspace_id,
+    agentId: binding.agent_id,
+    channelId: binding.channel_id,
+    messageId,
+    text: inbound.text,
+    channelExternalId: inbound.channelExternalId,
+  };
+  await env.WEBHOOK_EVENTS.send(payload);
+  await env.DB.prepare(`
+    INSERT INTO queue_jobs (id, workspace_id, queue_name, run_id, status, payload_json, created_at, updated_at)
+    VALUES (?, ?, 'webhook-events', NULL, 'queued', ?, ?, ?)
+  `).bind(
+    newId("qjob"),
+    binding.workspace_id,
+    JSON.stringify(payload),
+    now,
+    now,
+  ).run();
+}
 
 app.onError((error, c) => {
   const status = error instanceof HTTPException ? error.status : 500;
@@ -1383,6 +2014,166 @@ function parseJsonArray(value: unknown): string[] {
   }
 }
 
+async function parseKnowledgeSourceCreateRequest(c: Context<Bindings>): Promise<{
+  input: z.infer<typeof KnowledgeSourceInput>;
+  file?: File;
+}> {
+  const contentType = c.req.header("content-type") ?? "";
+  if (contentType.includes("multipart/form-data")) {
+    const form = await c.req.raw.clone().formData();
+    const fileValue = form.get("file");
+    const file = fileValue instanceof File && fileValue.size > 0 ? fileValue : undefined;
+    const input = KnowledgeSourceInput.parse({
+      agentId: String(form.get("agentId") ?? "").trim(),
+      type: String(form.get("type") ?? "").trim(),
+      displayName: String(form.get("displayName") ?? "").trim(),
+      visibility: String(form.get("visibility") ?? "").trim(),
+      websiteUrl: String(form.get("websiteUrl") ?? "").trim() || undefined,
+      fileName: file?.name,
+      mimeType: file?.type || undefined,
+      userScope: String(form.get("userScope") ?? "").trim() || undefined,
+      metadata: parseJsonRecord(String(form.get("metadata") ?? "{}")),
+    });
+    validateKnowledgeInput(input, Boolean(file));
+    return { input, file };
+  }
+
+  const body = await c.req.json<unknown>();
+  const input = KnowledgeSourceInput.parse(body);
+  validateKnowledgeInput(input, false);
+  return { input };
+}
+
+function validateKnowledgeInput(
+  input: z.infer<typeof KnowledgeSourceInput>,
+  hasFile: boolean,
+): void {
+  if (input.visibility === "user_private" && input.userScope !== "self") {
+    throw new HTTPException(400, {
+      message: "Private knowledge must use userScope=self in this build",
+    });
+  }
+  if (input.type === "website" && !input.websiteUrl) {
+    throw new HTTPException(400, { message: "websiteUrl is required for website knowledge sources" });
+  }
+  if (input.type === "r2-upload" && !hasFile) {
+    throw new HTTPException(400, { message: "A file upload is required for r2-upload knowledge sources" });
+  }
+}
+
+function buildAiSearchConfig(
+  instanceId: string,
+  input: z.infer<typeof KnowledgeSourceInput>,
+): AiSearchConfig {
+  return {
+    id: instanceId,
+    ...(input.type === "website"
+      ? {
+          type: "web-crawler",
+          source: input.websiteUrl,
+        }
+      : {}),
+    index_method: {
+      vector: true,
+      keyword: true,
+    },
+    chunk: true,
+    score_threshold: 0.35,
+    max_num_results: 8,
+  };
+}
+
+function buildKnowledgeItemMetadata(
+  workspaceId: string,
+  agentId: string,
+  sourceId: string,
+  visibility: "agent_shared" | "user_private",
+  userId: string | null,
+): Record<string, unknown> {
+  return {
+    workspace_id: workspaceId,
+    agent_id: agentId,
+    knowledge_source_id: sourceId,
+    visibility,
+    ...(userId ? { user_id: userId } : {}),
+  };
+}
+
+function knowledgeFileKey(workspaceId: string, sourceId: string, fileName: string): string {
+  const sanitizedName = fileName.replace(/[^a-zA-Z0-9._-]+/g, "_");
+  return `workspaces/${workspaceId}/knowledge/${sourceId}/${sanitizedName}`;
+}
+
+function bufferToStream(buffer: ArrayBuffer): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(buffer));
+      controller.close();
+    },
+  });
+}
+
+async function loadKnowledgeSource(
+  db: D1Database,
+  workspaceId: string,
+  sourceId: string,
+): Promise<Record<string, unknown> | null> {
+  return db.prepare(`
+    SELECT ks.*, kb.agent_id, kb.user_id, kb.visibility AS binding_visibility
+    FROM knowledge_sources ks
+    JOIN knowledge_bindings kb ON kb.source_id = ks.id
+    WHERE ks.workspace_id = ? AND ks.id = ? AND ks.deleted_at IS NULL AND kb.deleted_at IS NULL
+    LIMIT 1
+  `).bind(workspaceId, sourceId).first<Record<string, unknown>>();
+}
+
+async function syncKnowledgeDocumentsFromInstance(
+  db: D1Database,
+  workspaceId: string,
+  sourceId: string,
+  instance: AiSearchInstance,
+): Promise<void> {
+  const items = await instance.items.list({ per_page: 100 });
+  const now = nowIso();
+  for (const item of items.result ?? []) {
+    await db.prepare(`
+      INSERT INTO knowledge_documents (
+        id, workspace_id, source_id, remote_item_id, key, title, status, chunk_count, metadata_json, last_seen_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(source_id, remote_item_id) DO UPDATE SET
+        key = excluded.key,
+        title = excluded.title,
+        status = excluded.status,
+        chunk_count = excluded.chunk_count,
+        metadata_json = excluded.metadata_json,
+        last_seen_at = excluded.last_seen_at,
+        updated_at = excluded.updated_at,
+        deleted_at = NULL,
+        archived_at = NULL
+    `).bind(
+      newId("kdoc"),
+      workspaceId,
+      sourceId,
+      item.id,
+      item.key,
+      item.key,
+      item.status,
+      item.chunks_count ?? null,
+      JSON.stringify(item.metadata ?? {}),
+      item.last_seen_at ?? null,
+      now,
+      now,
+    ).run();
+  }
+}
+
+function normalizePlatformExternalChannelId(platform: string, value: string): string {
+  if (platform === "sms") {
+    return normalizeSmsPhoneNumber(value);
+  }
+  return value.trim();
+}
+
 function normalizeDateTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
@@ -1411,7 +2202,16 @@ async function createRun(db: D1Database, auth: AuthContext, agentId: string, inp
     agent.active_version_id,
     input.trigger,
     input.input.slice(0, 500),
-    JSON.stringify({ ...input.metadata, input }),
+    JSON.stringify({
+      ...input.metadata,
+      input: {
+        ...input,
+        metadata: {
+          ...(input.metadata ?? {}),
+          userId: auth.userId,
+        },
+      },
+    }),
     now,
     now,
     now

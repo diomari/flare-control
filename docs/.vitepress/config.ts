@@ -12,7 +12,9 @@ export default defineConfig({
     nav: [
       { text: "Get Started", link: "/getting-started" },
       { text: "Architecture", link: "/architecture" },
+      { text: "Supabase", link: "/supabase" },
       { text: "API Reference", link: "/api-reference" },
+      { text: "SMS", link: "/sms" },
       { text: "Cloudflare Resources", link: "/cloudflare-resources" },
     ],
     sidebar: {
@@ -28,6 +30,7 @@ export default defineConfig({
           text: "Reference",
           items: [
             { text: "Architecture", link: "/architecture" },
+            { text: "Supabase", link: "/supabase" },
             { text: "API Reference", link: "/api-reference" },
             { text: "Cloudflare Resources", link: "/cloudflare-resources" },
           ],
@@ -36,6 +39,7 @@ export default defineConfig({
           text: "Operations",
           items: [
             { text: "Telegram", link: "/telegram" },
+            { text: "SMS", link: "/sms" },
             { text: "Troubleshooting", link: "/troubleshooting" },
           ],
         },

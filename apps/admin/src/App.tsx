@@ -24,11 +24,12 @@ import {
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AGENT_MODEL_NAME_OPTIONS,
+  AGENT_MODEL_OPTIONS,
   DEFAULT_AGENT_MODEL_NAME,
   DEFAULT_AGENT_MODEL_PROVIDER,
   DEFAULT_AGENT_SYSTEM_PROMPT,
   DEFAULT_PROJECT_TIMEZONE,
+  getAgentModelMetadata,
 } from "@agentic/core";
 
 type Session = {
@@ -45,6 +46,8 @@ type Agent = {
   status: string;
   model_name?: string;
   model_provider?: string;
+  permissions: string[];
+  tool_binding_count?: number;
   updated_at: string;
 };
 
@@ -92,7 +95,7 @@ type ToolItem = {
   id: string;
   slug: string;
   name: string;
-  type: "http" | "remote-mcp" | "web-search";
+  type: "http" | "remote-mcp" | "web-search" | "supabase-read";
   config: Record<string, unknown>;
   permissions: string[];
   updated_at: string;
@@ -104,16 +107,88 @@ type AgentToolItem = {
   tool_id: string;
   slug: string;
   name: string;
-  type: "http" | "remote-mcp" | "web-search";
+  type: "http" | "remote-mcp" | "web-search" | "supabase-read";
   config: Record<string, unknown>;
   toolPermissions: string[];
   bindingPermissions: string[];
+};
+
+type KnowledgeSourceItem = {
+  id: string;
+  provider: "cloudflare-ai-search";
+  type: "r2-upload" | "website";
+  display_name: string;
+  status: string;
+  visibility: "agent_shared" | "user_private";
+  source_url?: string;
+  file_name?: string;
+  mime_type?: string;
+  ai_search_instance_id: string;
+  sync_status: string;
+  last_synced_at?: string;
+  last_indexed_at?: string;
+  created_at: string;
+  updated_at: string;
+  agent_id: string;
+  user_id?: string;
+  enabled: number;
+  agent_name?: string;
+  document_count?: number;
+};
+
+type MessagingAccountItem = {
+  id: string;
+  workspace_id: string;
+  platform: "sms";
+  display_name: string;
+  external_account_id: string;
+  status: string;
+  secret_ref: string;
+  config: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
+type MessagingChannelItem = {
+  id: string;
+  workspace_id: string;
+  account_id: string;
+  platform: "sms";
+  external_channel_id: string;
+  name: string;
+  permissions: string[];
+  created_at: string;
+  updated_at: string;
+};
+
+type InboundBindingItem = {
+  id: string;
+  workspace_id: string;
+  account_id: string;
+  channel_id: string;
+  agent_id: string;
+  platform: "sms";
+  external_channel_id: string;
+  external_thread_id: string;
+  enabled: number;
+  permissions: string[];
+  agent_name?: string;
+  channel_name?: string;
+  created_at: string;
+  updated_at: string;
 };
 
 type Toast = {
   id: string;
   message: string;
 };
+
+const nativeToolCallingModels = AGENT_MODEL_OPTIONS.filter(
+  (model) => model.supportsNativeToolCalling,
+);
+const compatibilityModeModels = AGENT_MODEL_OPTIONS.filter(
+  (model) => !model.supportsNativeToolCalling,
+);
 
 const nav = [
   ["overview", Activity],
@@ -124,12 +199,34 @@ const nav = [
   ["approvals", CheckCircle2],
   ["skills", Sparkles],
   ["tools", Wrench],
+  ["knowledge", Link2],
   ["memory", Database],
   ["messaging", MessageSquare],
   ["usage", Layers3],
   ["security", ShieldCheck],
   ["settings", Settings],
 ] as const;
+
+function renderAgentModelOptions() {
+  return (
+    <>
+      <optgroup label="Native Tool Calling">
+        {nativeToolCallingModels.map((model) => (
+          <option key={model.id} value={model.id}>
+            {model.label}
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="Compatibility Mode">
+        {compatibilityModeModels.map((model) => (
+          <option key={model.id} value={model.id}>
+            {model.label}
+          </option>
+        ))}
+      </optgroup>
+    </>
+  );
+}
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -140,9 +237,13 @@ export default function App() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [skills, setSkills] = useState<Record<string, unknown>[]>([]);
+  const [knowledgeSources, setKnowledgeSources] = useState<KnowledgeSourceItem[]>([]);
   const [memory, setMemory] = useState<Record<string, unknown>[]>([]);
   const [approvals, setApprovals] = useState<Record<string, unknown>[]>([]);
   const [messages, setMessages] = useState<Record<string, unknown>[]>([]);
+  const [messagingAccounts, setMessagingAccounts] = useState<MessagingAccountItem[]>([]);
+  const [messagingChannels, setMessagingChannels] = useState<MessagingChannelItem[]>([]);
+  const [inboundBindings, setInboundBindings] = useState<InboundBindingItem[]>([]);
   const [usage, setUsage] = useState<Record<string, unknown>[]>([]);
   const [deadLetter, setDeadLetter] = useState<Record<string, unknown>[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -173,9 +274,11 @@ export default function App() {
         taskData,
         scheduleData,
         skillData,
+        knowledgeData,
         memoryData,
         approvalData,
         messageData,
+        messagingConfigData,
         usageData,
         deadLetterData,
       ] = await Promise.all([
@@ -198,6 +301,9 @@ export default function App() {
         getJson<{ skills: Record<string, unknown>[] }>(
           `/api/workspaces/${id}/skills`,
         ),
+        getJson<{ knowledgeSources: KnowledgeSourceItem[] }>(
+          `/api/workspaces/${id}/knowledge-sources`,
+        ),
         getJson<{ memory: Record<string, unknown>[] }>(
           `/api/workspaces/${id}/memory`,
         ),
@@ -207,6 +313,11 @@ export default function App() {
         getJson<{ messages: Record<string, unknown>[] }>(
           `/api/workspaces/${id}/messages`,
         ),
+        getJson<{
+          accounts: MessagingAccountItem[];
+          channels: MessagingChannelItem[];
+          bindings: InboundBindingItem[];
+        }>(`/api/workspaces/${id}/messaging/config`),
         getJson<{ usage: Record<string, unknown>[] }>(
           `/api/workspaces/${id}/usage`,
         ),
@@ -220,9 +331,13 @@ export default function App() {
       setTasks(taskData.tasks);
       setSchedules(scheduleData.schedules);
       setSkills(skillData.skills);
+      setKnowledgeSources(knowledgeData.knowledgeSources);
       setMemory(memoryData.memory);
       setApprovals(approvalData.approvals);
       setMessages(messageData.messages);
+      setMessagingAccounts(messagingConfigData.accounts);
+      setMessagingChannels(messagingConfigData.channels);
+      setInboundBindings(messagingConfigData.bindings);
       setUsage(usageData.usage);
       setDeadLetter(deadLetterData.queueJobs);
       return true;
@@ -365,11 +480,30 @@ export default function App() {
               onChanged={refresh}
             />
           ) : null}
+          {active === "knowledge" && workspaceId ? (
+            <Knowledge
+              workspaceId={workspaceId}
+              agents={agents}
+              knowledgeSources={knowledgeSources}
+              currentUserId={session?.user.id}
+              onMutated={refreshWithToast}
+              onChanged={refresh}
+            />
+          ) : null}
           {active === "memory" ? (
             <RecordList title="Memory Viewer" rows={memory} />
           ) : null}
-          {active === "messaging" ? (
-            <RecordList title="Messaging Activity" rows={messages} />
+          {active === "messaging" && workspaceId ? (
+            <MessagingPanel
+              workspaceId={workspaceId}
+              agents={agents}
+              messages={messages}
+              accounts={messagingAccounts}
+              channels={messagingChannels}
+              bindings={inboundBindings}
+              onMutated={refreshWithToast}
+              onChanged={refresh}
+            />
           ) : null}
           {active === "usage" ? (
             <RecordList title="Usage And Cost Analytics" rows={usage} />
@@ -461,6 +595,11 @@ function Agents({
   onMutated: (message: string) => Promise<void>;
   onChanged: () => Promise<boolean>;
 }) {
+  const [createModelName, setCreateModelName] = useState(DEFAULT_AGENT_MODEL_NAME);
+  const [permissionDrafts, setPermissionDrafts] = useState<Record<string, string>>(
+    {},
+  );
+
   async function createAgent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -475,9 +614,10 @@ function Agents({
       systemPrompt,
       modelProvider: form.get("modelProvider"),
       modelName: form.get("modelName"),
-      permissions: ["agent.run"],
+      permissions: parseCommaList(String(form.get("permissions") ?? "agent.run")),
     });
     event.currentTarget.reset();
+    setCreateModelName(DEFAULT_AGENT_MODEL_NAME);
     await onMutated("Agent created");
   }
 
@@ -486,6 +626,13 @@ function Agents({
       modelName,
     });
     await onMutated("Agent updated");
+  }
+
+  async function updateAgentPermissions(agentId: string, permissionsValue: string) {
+    await patchJson(`/api/workspaces/${workspaceId}/agents/${agentId}`, {
+      permissions: parseCommaList(permissionsValue),
+    });
+    await onMutated("Agent permissions updated");
   }
 
   async function clearAgentMemory(agent: Agent) {
@@ -507,11 +654,16 @@ function Agents({
           title="Agent List"
           subtitle="Create, pause, resume, archive, inspect, and run configured agents."
         />
-        {agents.map((agent) => (
-          <div
-            key={agent.id}
-            className="rounded-md border border-border bg-white p-4"
-          >
+        {agents.map((agent) => {
+          const modelMetadata = getAgentModelMetadata(
+            agent.model_name ?? DEFAULT_AGENT_MODEL_NAME,
+          );
+          const hasBoundTools = (agent.tool_binding_count ?? 0) > 0;
+          return (
+            <div
+              key={agent.id}
+              className="rounded-md border border-border bg-white p-4"
+            >
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-medium">{agent.name}</h3>
@@ -519,7 +671,10 @@ function Agents({
                   {agent.description || "No description"}
                 </p>
                 <p className="mt-2 text-xs text-slate-500">
-                  Model: {agent.model_name ?? DEFAULT_AGENT_MODEL_NAME}
+                  Model: {modelMetadata.label}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {modelMetadata.id}
                 </p>
               </div>
               <span className="rounded-md bg-muted px-2 py-1 text-xs">
@@ -536,15 +691,46 @@ function Agents({
                     void updateAgentModel(agent.id, event.target.value)
                   }
                 >
-                  {AGENT_MODEL_NAME_OPTIONS.map((model) => (
-                    <option key={model} value={model}>
-                      {model}
-                    </option>
-                  ))}
+                  {renderAgentModelOptions()}
                 </select>
               </label>
             </div>
+            <div className="mt-4 max-w-md">
+              <label className="block space-y-1 text-sm">
+                <span className="text-slate-600">Permissions</span>
+                <Input
+                  value={permissionDrafts[agent.id] ?? agent.permissions.join(", ")}
+                  onChange={(event) =>
+                    setPermissionDrafts((current) => ({
+                      ...current,
+                      [agent.id]: event.target.value,
+                    }))
+                  }
+                  placeholder="agent.run, supabase.read"
+                />
+              </label>
+            </div>
+            {!modelMetadata.supportsNativeToolCalling ? (
+              <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                {hasBoundTools
+                  ? `This agent has ${agent.tool_binding_count} bound tool${agent.tool_binding_count === 1 ? "" : "s"}. They will run in compatibility mode with JSON fallback instead of native tool calling.`
+                  : "This model does not support native tool calling in this app. If you bind tools later, they will run in compatibility mode with JSON fallback."}
+              </div>
+            ) : null}
             <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-white px-3 text-sm hover:bg-slate-50"
+                onClick={() =>
+                  void updateAgentPermissions(
+                    agent.id,
+                    permissionDrafts[agent.id] ?? agent.permissions.join(", "),
+                  )
+                }
+                type="button"
+              >
+                <KeyRound size={15} />
+                Save Permissions
+              </button>
               <button
                 className="inline-flex h-9 items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 text-sm text-red-700 hover:bg-red-100"
                 onClick={() => void clearAgentMemory(agent)}
@@ -559,8 +745,9 @@ function Agents({
               agentId={agent.id}
               onMutated={onMutated}
             />
-          </div>
-        ))}
+            </div>
+          );
+        })}
       </section>
       <form
         className="space-y-3 rounded-md border border-border bg-white p-4"
@@ -582,6 +769,14 @@ function Agents({
           <span className="text-slate-600">Role</span>
           <Input name="role" placeholder="Autonomous research assistant" />
         </label>
+        <label className="block space-y-1 text-sm">
+          <span className="text-slate-600">Permissions</span>
+          <Input
+            name="permissions"
+            defaultValue="agent.run"
+            placeholder="agent.run, supabase.read"
+          />
+        </label>
         <div className="space-y-3">
           <label className="block space-y-1 text-sm">
             <span className="text-slate-600">Model Provider</span>
@@ -601,15 +796,17 @@ function Agents({
             <select
               name="modelName"
               className="h-10 w-full rounded-md border border-border px-3 text-sm"
-              defaultValue={DEFAULT_AGENT_MODEL_NAME}
+              value={createModelName}
+              onChange={(event) => setCreateModelName(event.target.value)}
             >
-              {AGENT_MODEL_NAME_OPTIONS.map((model) => (
-                <option key={model} value={model}>
-                  {model}
-                </option>
-              ))}
+              {renderAgentModelOptions()}
             </select>
           </label>
+          {!getAgentModelMetadata(createModelName).supportsNativeToolCalling ? (
+            <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              This model uses compatibility mode for tools. Bound tools are planned through strict JSON fallback instead of native tool calling.
+            </div>
+          ) : null}
         </div>
         <label className="block space-y-1 text-sm">
           <span className="text-slate-600">Instructions</span>
@@ -836,7 +1033,7 @@ function Tools({
 }) {
   const [selectedAgentId, setSelectedAgentId] = useState<string>("");
   const [toolType, setToolType] = useState<
-    "http" | "remote-mcp" | "web-search"
+    "http" | "remote-mcp" | "web-search" | "supabase-read"
   >("http");
   const [tools, setTools] = useState<ToolItem[]>([]);
   const [agentTools, setAgentTools] = useState<AgentToolItem[]>([]);
@@ -881,7 +1078,8 @@ function Tools({
     const type = String(form.get("type") ?? "http") as
       | "http"
       | "remote-mcp"
-      | "web-search";
+      | "web-search"
+      | "supabase-read";
     const description = String(form.get("description") ?? "").trim();
     const timeoutMs =
       Number(
@@ -891,6 +1089,23 @@ function Tools({
 
     if (type === "web-search") {
       config.maxResults = Number(form.get("maxResults") ?? 5) || 5;
+    } else if (type === "supabase-read") {
+      config.table = String(form.get("table") ?? "").trim();
+      config.selectColumns = parseCommaList(
+        String(form.get("selectColumns") ?? ""),
+      );
+      config.filterableColumns = parseCommaList(
+        String(form.get("filterableColumns") ?? ""),
+      );
+      config.sortableColumns = parseCommaList(
+        String(form.get("sortableColumns") ?? ""),
+      );
+      config.defaultSort = {
+        column: String(form.get("defaultSortColumn") ?? "").trim(),
+        direction:
+          String(form.get("defaultSortDirection") ?? "desc").trim() || "desc",
+      };
+      config.maxLimit = Number(form.get("maxLimit") ?? 20) || 20;
     } else {
       config.endpoint = String(form.get("endpoint") ?? "").trim();
       config.method = String(form.get("method") ?? "POST").trim() || "POST";
@@ -956,7 +1171,7 @@ function Tools({
     <div className="space-y-6">
       <PanelTitle
         title="Tools And Integrations"
-        subtitle="Create HTTP, remote MCP, and web-search tools, then bind them to an agent for fresh information."
+        subtitle="Create built-in and external tools, then bind them to an agent for fresh information and controlled integrations."
       />
       {panelError ? (
         <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
@@ -993,13 +1208,14 @@ function Tools({
               value={toolType}
               onChange={(event) =>
                 setToolType(
-                  event.target.value as "http" | "remote-mcp" | "web-search",
+                  event.target.value as "http" | "remote-mcp" | "web-search" | "supabase-read",
                 )
               }
             >
               <option value="http">HTTP</option>
               <option value="remote-mcp">Remote MCP</option>
               <option value="web-search">Web Search</option>
+              <option value="supabase-read">Supabase Read</option>
             </select>
           </label>
           {toolType === "web-search" ? (
@@ -1019,6 +1235,72 @@ function Tools({
               <div className="rounded-md border border-border bg-slate-50 px-3 py-2 text-xs text-slate-600">
                 DuckDuckGo HTML search is built in. No endpoint or approval
                 config is needed for this preset.
+              </div>
+            </>
+          ) : toolType === "supabase-read" ? (
+            <>
+              <label className="block space-y-1 text-sm">
+                <span className="text-slate-600">Public Table</span>
+                <Input name="table" placeholder="orders" required />
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span className="text-slate-600">Select Columns</span>
+                <Input
+                  name="selectColumns"
+                  placeholder="id, status, created_at"
+                  required
+                />
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span className="text-slate-600">Filterable Columns</span>
+                <Input
+                  name="filterableColumns"
+                  placeholder="status, customer_id, created_at"
+                  required
+                />
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span className="text-slate-600">Sortable Columns</span>
+                <Input
+                  name="sortableColumns"
+                  placeholder="created_at, id"
+                  required
+                />
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span className="text-slate-600">Default Sort Column</span>
+                <Input
+                  name="defaultSortColumn"
+                  placeholder="created_at"
+                  required
+                />
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span className="text-slate-600">Default Sort Direction</span>
+                <select
+                  name="defaultSortDirection"
+                  className="h-10 w-full rounded-md border border-border px-3 text-sm"
+                  defaultValue="desc"
+                >
+                  <option value="asc">Ascending</option>
+                  <option value="desc">Descending</option>
+                </select>
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span className="text-slate-600">Max Limit</span>
+                <Input name="maxLimit" placeholder="20" defaultValue="20" />
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span className="text-slate-600">Timeout (ms)</span>
+                <Input
+                  name="timeoutMs"
+                  placeholder="15000"
+                  defaultValue="15000"
+                />
+              </label>
+              <div className="rounded-md border border-border bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                Uses the runtime Worker's Hyperdrive binding. No endpoint,
+                headers, or external secret is stored in the tool config.
               </div>
             </>
           ) : (
@@ -1232,7 +1514,7 @@ function TasksPanel({
   const [deliveryMode, setDeliveryMode] = useState<"direct" | "agent">(
     "direct",
   );
-  const [platform, setPlatform] = useState<"telegram" | "internal">("telegram");
+  const [platform, setPlatform] = useState<"telegram" | "sms" | "internal">("telegram");
 
   async function createTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1347,10 +1629,11 @@ function TasksPanel({
               className="h-10 w-full rounded-md border border-border px-3 text-sm"
               value={platform}
               onChange={(event) =>
-                setPlatform(event.target.value as "telegram" | "internal")
+                setPlatform(event.target.value as "telegram" | "sms" | "internal")
               }
             >
               <option value="telegram">Telegram</option>
+              <option value="sms">SMS</option>
               <option value="internal">Internal</option>
             </select>
           </label>
@@ -1370,8 +1653,23 @@ function TasksPanel({
             </select>
           </label>
           <label className="block space-y-1 text-sm">
-            <span className="text-slate-600">Telegram Chat ID</span>
-            <Input name="channelExternalId" placeholder="Telegram chat id" />
+            <span className="text-slate-600">
+              {platform === "sms"
+                ? "Phone Number"
+                : platform === "telegram"
+                  ? "Telegram Chat ID"
+                  : "Target Identifier"}
+            </span>
+            <Input
+              name="channelExternalId"
+              placeholder={
+                platform === "sms"
+                  ? "+15551234567"
+                  : platform === "telegram"
+                    ? "Telegram chat id"
+                    : "Optional target id"
+              }
+            />
           </label>
           <label className="block space-y-1 text-sm">
             <span className="text-slate-600">Timezone</span>
@@ -1517,7 +1815,7 @@ function SchedulesPanel({
   const [deliveryMode, setDeliveryMode] = useState<"direct" | "agent">(
     "direct",
   );
-  const [platform, setPlatform] = useState<"telegram" | "internal">("telegram");
+  const [platform, setPlatform] = useState<"telegram" | "sms" | "internal">("telegram");
 
   async function createSchedule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1627,10 +1925,11 @@ function SchedulesPanel({
               className="h-10 w-full rounded-md border border-border px-3 text-sm"
               value={platform}
               onChange={(event) =>
-                setPlatform(event.target.value as "telegram" | "internal")
+                setPlatform(event.target.value as "telegram" | "sms" | "internal")
               }
             >
               <option value="telegram">Telegram</option>
+              <option value="sms">SMS</option>
               <option value="internal">Internal</option>
             </select>
           </label>
@@ -1650,8 +1949,23 @@ function SchedulesPanel({
             </select>
           </label>
           <label className="block space-y-1 text-sm">
-            <span className="text-slate-600">Telegram Chat ID</span>
-            <Input name="channelExternalId" placeholder="Telegram chat id" />
+            <span className="text-slate-600">
+              {platform === "sms"
+                ? "Phone Number"
+                : platform === "telegram"
+                  ? "Telegram Chat ID"
+                  : "Target Identifier"}
+            </span>
+            <Input
+              name="channelExternalId"
+              placeholder={
+                platform === "sms"
+                  ? "+15551234567"
+                  : platform === "telegram"
+                    ? "Telegram chat id"
+                    : "Optional target id"
+              }
+            />
           </label>
           <label className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm">
             <input type="checkbox" name="enabled" defaultChecked />
@@ -1825,6 +2139,490 @@ function RunTable({
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+function Knowledge({
+  workspaceId,
+  agents,
+  knowledgeSources,
+  currentUserId,
+  onMutated,
+  onChanged,
+}: {
+  workspaceId: string;
+  agents: Agent[];
+  knowledgeSources: KnowledgeSourceItem[];
+  currentUserId?: string;
+  onMutated: (message: string) => Promise<void>;
+  onChanged: () => Promise<boolean>;
+}) {
+  const [sourceType, setSourceType] = useState<"r2-upload" | "website">("r2-upload");
+  const [visibility, setVisibility] = useState<"agent_shared" | "user_private">("agent_shared");
+
+  async function createSource(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    form.set("type", sourceType);
+    form.set("visibility", visibility);
+    if (visibility === "user_private") {
+      form.set("userScope", "self");
+    }
+    await postForm(`/api/workspaces/${workspaceId}/knowledge-sources`, form);
+    event.currentTarget.reset();
+    setSourceType("r2-upload");
+    setVisibility("agent_shared");
+    await onMutated("Knowledge source created");
+  }
+
+  async function syncSource(sourceId: string) {
+    await postJson(`/api/workspaces/${workspaceId}/knowledge-sources/${sourceId}/sync`, {});
+    await onMutated("Knowledge sync started");
+  }
+
+  async function deleteSource(source: KnowledgeSourceItem) {
+    if (!window.confirm(`Delete knowledge source ${source.display_name}?`)) {
+      return;
+    }
+    await deleteJson(`/api/workspaces/${workspaceId}/knowledge-sources/${source.id}`);
+    await onMutated("Knowledge source deleted");
+  }
+
+  return (
+    <div className="space-y-6">
+      <PanelTitle
+        title="External Knowledge"
+        subtitle="Attach uploaded files or websites to an agent through Cloudflare AI Search."
+      />
+      <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        Private knowledge is enforced for authenticated admin/API users in this build. Telegram and SMS currently use shared agent knowledge only.
+      </div>
+      <div className="grid grid-cols-[360px_1fr] gap-6 max-xl:grid-cols-1">
+        <form
+          className="space-y-3 rounded-md border border-border bg-white p-4"
+          onSubmit={createSource}
+        >
+          <h3 className="font-medium">Add Knowledge Source</h3>
+          <label className="block space-y-1 text-sm">
+            <span className="text-slate-600">Target Agent</span>
+            <select
+              name="agentId"
+              className="h-10 w-full rounded-md border border-border px-3 text-sm"
+              required
+              defaultValue={agents[0]?.id ?? ""}
+            >
+              {agents.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block space-y-1 text-sm">
+            <span className="text-slate-600">Source Type</span>
+            <select
+              className="h-10 w-full rounded-md border border-border px-3 text-sm"
+              value={sourceType}
+              onChange={(event) =>
+                setSourceType(event.target.value as "r2-upload" | "website")
+              }
+            >
+              <option value="r2-upload">Upload File</option>
+              <option value="website">Website</option>
+            </select>
+          </label>
+          <label className="block space-y-1 text-sm">
+            <span className="text-slate-600">Display Name</span>
+            <Input name="displayName" placeholder="Support Handbook" required />
+          </label>
+          <label className="block space-y-1 text-sm">
+            <span className="text-slate-600">Visibility</span>
+            <select
+              className="h-10 w-full rounded-md border border-border px-3 text-sm"
+              value={visibility}
+              onChange={(event) =>
+                setVisibility(event.target.value as "agent_shared" | "user_private")
+              }
+            >
+              <option value="agent_shared">Shared to this agent</option>
+              <option value="user_private">Private to me for this agent</option>
+            </select>
+          </label>
+          {sourceType === "website" ? (
+            <label className="block space-y-1 text-sm">
+              <span className="text-slate-600">Website URL</span>
+              <Input
+                name="websiteUrl"
+                type="url"
+                placeholder="https://docs.example.com"
+                required
+              />
+            </label>
+          ) : (
+            <label className="block space-y-1 text-sm">
+              <span className="text-slate-600">File</span>
+              <Input name="file" type="file" required />
+            </label>
+          )}
+          {visibility === "user_private" ? (
+            <div className="rounded-md border border-border bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              This source will be bound to your current user id: {currentUserId ?? "current session"}.
+            </div>
+          ) : null}
+          <button className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-foreground px-3 text-sm text-background">
+            <Link2 size={16} />
+            Add Source
+          </button>
+        </form>
+
+        <section className="space-y-3">
+          {knowledgeSources.map((source) => (
+            <div key={source.id} className="rounded-md border border-border bg-white p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-medium">{source.display_name}</h3>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {source.agent_name ?? source.agent_id} · {source.type} · {source.visibility === "user_private" ? "private" : "shared"}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {source.source_url ?? source.file_name ?? source.ai_search_instance_id}
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <button
+                    className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-2 text-xs"
+                    onClick={() => void syncSource(source.id)}
+                    type="button"
+                  >
+                    <RefreshCw size={14} />
+                    Sync
+                  </button>
+                  <button
+                    className="inline-flex h-8 items-center gap-2 rounded-md border border-red-200 bg-red-50 px-2 text-xs text-red-700"
+                    onClick={() => void deleteSource(source)}
+                    type="button"
+                  >
+                    <Trash2 size={14} />
+                    Delete
+                  </button>
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                <span className="rounded-md bg-muted px-2 py-1 text-slate-700">
+                  sync: {source.sync_status}
+                </span>
+                <span className="rounded-md bg-muted px-2 py-1 text-slate-700">
+                  documents: {source.document_count ?? 0}
+                </span>
+                {source.user_id ? (
+                  <span className="rounded-md bg-slate-50 px-2 py-1 text-slate-600">
+                    owner: {source.user_id === currentUserId ? "you" : source.user_id}
+                  </span>
+                ) : null}
+              </div>
+              <div className="mt-3 text-xs text-slate-500">
+                Last synced: {source.last_synced_at ?? "never"} · Last indexed: {source.last_indexed_at ?? "pending"}
+              </div>
+            </div>
+          ))}
+          {knowledgeSources.length === 0 ? (
+            <div className="rounded-md border border-border bg-white p-4 text-sm text-slate-500">
+              No knowledge sources yet.
+            </div>
+          ) : null}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function MessagingPanel({
+  workspaceId,
+  agents,
+  messages,
+  accounts,
+  channels,
+  bindings,
+  onMutated,
+  onChanged,
+}: {
+  workspaceId: string;
+  agents: Agent[];
+  messages: Record<string, unknown>[];
+  accounts: MessagingAccountItem[];
+  channels: MessagingChannelItem[];
+  bindings: InboundBindingItem[];
+  onMutated: (message: string) => Promise<void>;
+  onChanged: () => Promise<boolean>;
+}) {
+  async function createAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    await postJson(`/api/workspaces/${workspaceId}/messaging/accounts`, {
+      platform: "sms",
+      displayName: String(form.get("displayName") ?? "").trim(),
+      deviceId: String(form.get("deviceId") ?? "").trim(),
+      simNumber: form.get("simNumber")
+        ? Number(form.get("simNumber"))
+        : undefined,
+    });
+    event.currentTarget.reset();
+    await onMutated("SMS account created");
+  }
+
+  async function createChannel(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    await postJson(`/api/workspaces/${workspaceId}/messaging/channels`, {
+      accountId: String(form.get("accountId") ?? "").trim(),
+      platform: "sms",
+      externalChannelId: String(form.get("externalChannelId") ?? "").trim(),
+      name: String(form.get("name") ?? "").trim(),
+    });
+    event.currentTarget.reset();
+    await onMutated("SMS channel created");
+  }
+
+  async function createBinding(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const channel = channels.find(
+      (item) => item.id === String(form.get("channelId") ?? "").trim(),
+    );
+    await postJson(`/api/workspaces/${workspaceId}/messaging/bindings`, {
+      accountId: String(form.get("accountId") ?? "").trim(),
+      channelId: String(form.get("channelId") ?? "").trim(),
+      agentId: String(form.get("agentId") ?? "").trim(),
+      platform: "sms",
+      externalChannelId:
+        String(form.get("externalChannelId") ?? "").trim()
+        || channel?.external_channel_id
+        || "",
+    });
+    event.currentTarget.reset();
+    await onMutated("SMS binding created");
+  }
+
+  async function removeAccount(accountId: string) {
+    await deleteJson(`/api/workspaces/${workspaceId}/messaging/accounts/${accountId}`);
+    await onMutated("SMS account deleted");
+  }
+
+  async function removeChannel(channelId: string) {
+    await deleteJson(`/api/workspaces/${workspaceId}/messaging/channels/${channelId}`);
+    await onMutated("SMS channel deleted");
+  }
+
+  async function removeBinding(bindingId: string) {
+    await deleteJson(`/api/workspaces/${workspaceId}/messaging/bindings/${bindingId}`);
+    await onMutated("SMS binding deleted");
+  }
+
+  return (
+    <div className="space-y-6">
+      <PanelTitle
+        title="Messaging"
+        subtitle="Configure SMSGate accounts, delivery channels, allowed senders, and inspect recent message activity."
+      />
+      <div className="grid grid-cols-3 gap-6 max-xl:grid-cols-1">
+        <form
+          className="space-y-3 rounded-md border border-border bg-white p-4"
+          onSubmit={createAccount}
+        >
+          <h3 className="font-medium">Create SMS Account</h3>
+          <Input name="displayName" placeholder="Primary SMS gateway" required />
+          <Input name="deviceId" placeholder="android-device-01" required />
+          <Input name="simNumber" placeholder="1" />
+          <button className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-foreground px-3 text-sm text-background">
+            <Link2 size={16} />
+            Save Account
+          </button>
+        </form>
+
+        <form
+          className="space-y-3 rounded-md border border-border bg-white p-4"
+          onSubmit={createChannel}
+        >
+          <h3 className="font-medium">Register SMS Channel</h3>
+          <select
+            name="accountId"
+            className="h-10 w-full rounded-md border border-border px-3 text-sm"
+            required
+          >
+            <option value="">Select account</option>
+            {accounts.map((account) => (
+              <option key={account.id} value={account.id}>
+                {account.display_name}
+              </option>
+            ))}
+          </select>
+          <Input name="name" placeholder="Support line" required />
+          <Input name="externalChannelId" placeholder="+15551234567" required />
+          <button className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-foreground px-3 text-sm text-background">
+            <KeyRound size={16} />
+            Save Channel
+          </button>
+        </form>
+
+        <form
+          className="space-y-3 rounded-md border border-border bg-white p-4"
+          onSubmit={createBinding}
+        >
+          <h3 className="font-medium">Bind Allowed Sender</h3>
+          <select
+            name="accountId"
+            className="h-10 w-full rounded-md border border-border px-3 text-sm"
+            required
+          >
+            <option value="">Select account</option>
+            {accounts.map((account) => (
+              <option key={account.id} value={account.id}>
+                {account.display_name}
+              </option>
+            ))}
+          </select>
+          <select
+            name="channelId"
+            className="h-10 w-full rounded-md border border-border px-3 text-sm"
+            required
+          >
+            <option value="">Select channel</option>
+            {channels.map((channel) => (
+              <option key={channel.id} value={channel.id}>
+                {channel.name} · {channel.external_channel_id}
+              </option>
+            ))}
+          </select>
+          <select
+            name="agentId"
+            className="h-10 w-full rounded-md border border-border px-3 text-sm"
+            required
+          >
+            <option value="">Select agent</option>
+            {agents.map((agent) => (
+              <option key={agent.id} value={agent.id}>
+                {agent.name}
+              </option>
+            ))}
+          </select>
+          <Input
+            name="externalChannelId"
+            placeholder="Allowed sender phone number, e.g. +15557654321"
+            required
+          />
+          <button className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-foreground px-3 text-sm text-background">
+            <Unlink2 size={16} />
+            Save Binding
+          </button>
+        </form>
+      </div>
+
+      <div className="grid grid-cols-3 gap-6 max-xl:grid-cols-1">
+        <section className="space-y-3">
+          <div className="rounded-md border border-border bg-white p-4">
+            <h3 className="font-medium">SMS Accounts</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              SMSGate devices and outbound credentials configured for this workspace.
+            </p>
+          </div>
+          {accounts.map((account) => (
+            <div key={account.id} className="rounded-md border border-border bg-white p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h4 className="font-medium">{account.display_name}</h4>
+                  <p className="mt-1 text-sm text-slate-500">
+                    device {account.external_account_id} · {account.status}
+                  </p>
+                  <p className="mt-2 text-xs text-slate-500">
+                    SIM {String(account.config.simNumber ?? "default")} · secret {account.secret_ref}
+                  </p>
+                </div>
+                <button
+                  className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-2 text-xs"
+                  onClick={() => void removeAccount(account.id)}
+                >
+                  <Trash2 size={14} />
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))}
+          {accounts.length === 0 ? (
+            <div className="rounded-md border border-border bg-white p-4 text-sm text-slate-500">
+              No SMS accounts configured.
+            </div>
+          ) : null}
+        </section>
+
+        <section className="space-y-3">
+          <div className="rounded-md border border-border bg-white p-4">
+            <h3 className="font-medium">SMS Channels</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Delivery numbers exposed by your SMSGate device.
+            </p>
+          </div>
+          {channels.map((channel) => (
+            <div key={channel.id} className="rounded-md border border-border bg-white p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h4 className="font-medium">{channel.name}</h4>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {channel.external_channel_id}
+                  </p>
+                </div>
+                <button
+                  className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-2 text-xs"
+                  onClick={() => void removeChannel(channel.id)}
+                >
+                  <Trash2 size={14} />
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))}
+          {channels.length === 0 ? (
+            <div className="rounded-md border border-border bg-white p-4 text-sm text-slate-500">
+              No SMS channels configured.
+            </div>
+          ) : null}
+        </section>
+
+        <section className="space-y-3">
+          <div className="rounded-md border border-border bg-white p-4">
+            <h3 className="font-medium">Allowed Senders</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Only these sender numbers can invoke a bound agent over SMS.
+            </p>
+          </div>
+          {bindings.map((binding) => (
+            <div key={binding.id} className="rounded-md border border-border bg-white p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h4 className="font-medium">{binding.external_channel_id}</h4>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {binding.channel_name ?? binding.channel_id} · {binding.agent_name ?? binding.agent_id}
+                  </p>
+                </div>
+                <button
+                  className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-2 text-xs"
+                  onClick={() => void removeBinding(binding.id)}
+                >
+                  <Trash2 size={14} />
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))}
+          {bindings.length === 0 ? (
+            <div className="rounded-md border border-border bg-white p-4 text-sm text-slate-500">
+              No allowed senders configured.
+            </div>
+          ) : null}
+        </section>
+      </div>
+
+      <RecordList title="Messaging Activity" rows={messages} />
     </div>
   );
 }
@@ -2018,6 +2816,14 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return readJson<T>(response, url);
 }
 
+async function postForm<T>(url: string, body: FormData): Promise<T> {
+  const response = await fetch(apiUrl(url), {
+    method: "POST",
+    body,
+  });
+  return readJson<T>(response, url);
+}
+
 async function patchJson<T>(url: string, body: unknown): Promise<T> {
   const response = await fetch(apiUrl(url), {
     method: "PATCH",
@@ -2088,6 +2894,13 @@ function parseCommaList(value: string): string[] {
 function toolDescription(tool: ToolItem): string {
   const description =
     typeof tool.config.description === "string" ? tool.config.description : "";
+  const table =
+    typeof tool.config.table === "string" ? tool.config.table : "";
+  const selectColumns = Array.isArray(tool.config.selectColumns)
+    ? tool.config.selectColumns.filter(
+        (item): item is string => typeof item === "string",
+      )
+    : [];
   const endpoint =
     typeof tool.config.endpoint === "string"
       ? tool.config.endpoint
@@ -2111,10 +2924,23 @@ function toolDescription(tool: ToolItem): string {
     : [];
   const parts = [
     description,
+    tool.type === "supabase-read"
+      ? `public.${table || "table"}`
+      : "",
+    tool.type === "supabase-read" && selectColumns.length > 0
+      ? `columns: ${selectColumns.join(", ")}`
+      : "",
+    tool.type === "supabase-read" && typeof tool.config.maxLimit === "number"
+      ? `max ${tool.config.maxLimit}`
+      : "",
     tool.type === "web-search"
       ? `DuckDuckGo search${maxResults ? ` · top ${maxResults}` : ""}`
-      : method,
-    tool.type === "web-search" ? "" : endpoint || remoteToolName,
+      : tool.type === "supabase-read"
+        ? "runtime Hyperdrive"
+        : method,
+    tool.type === "web-search" || tool.type === "supabase-read"
+      ? ""
+      : endpoint || remoteToolName,
     tool.type === "web-search" ? "current/latest information" : "",
     allowedDomains.length > 0 ? `domains: ${allowedDomains.join(", ")}` : "",
   ].filter(Boolean);

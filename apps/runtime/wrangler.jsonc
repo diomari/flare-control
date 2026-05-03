@@ -1,223 +1,267 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "agentic-runtime",
-  "main": "src/index.ts",
-  "compatibility_date": "2026-04-24",
-  "compatibility_flags": ["nodejs_compat"],
-  "observability": {
-    "enabled": true,
-    "head_sampling_rate": 0.1,
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "agentic-dev",
-      "database_id": "920c94ed-1483-45e4-b792-01b79b28a5b4",
-      "migrations_dir": "../../packages/db/migrations",
-    },
-  ],
-  "r2_buckets": [
-    {
-      "binding": "OBJECTS",
-      "bucket_name": "agentic-dev-objects",
-    },
-  ],
-  "queues": {
-    "producers": [
-      {
-        "binding": "AGENT_RUNS",
-        "queue": "agentic-dev-agent-runs",
-      },
-      {
-        "binding": "MEMORY_INDEX",
-        "queue": "agentic-dev-memory-index",
-      },
-      {
-        "binding": "NOTIFICATIONS",
-        "queue": "agentic-dev-notifications",
-      },
-    ],
-    "consumers": [
-      {
-        "queue": "agentic-dev-agent-runs",
-        "dead_letter_queue": "agentic-dev-dead-letter",
-        "max_batch_size": 5,
-      },
-      {
-        "queue": "agentic-dev-webhook-events",
-        "dead_letter_queue": "agentic-dev-dead-letter",
-        "max_batch_size": 10,
-      },
-      {
-        "queue": "agentic-dev-memory-index",
-        "dead_letter_queue": "agentic-dev-dead-letter",
-        "max_batch_size": 10,
-      },
-      {
-        "queue": "agentic-dev-notifications",
-        "dead_letter_queue": "agentic-dev-dead-letter",
-        "max_batch_size": 10,
-      },
-    ],
-  },
-  "vectorize": [
-    {
-      "binding": "VECTOR",
-      "index_name": "agentic-dev-memory",
-    },
-  ],
-  "ai": {
-    "binding": "AI",
-  },
-  "triggers": {
-    "crons": ["* * * * *"],
-  },
-  "vars": {
-    "ENVIRONMENT": "dev",
-    "AI_GATEWAY_ID": "ershin-staging-gateway",
-  },
-  "env": {
-    "staging": {
-      "name": "agentic-runtime-staging",
-      "d1_databases": [
-        {
-          "binding": "DB",
-          "database_name": "agentic-staging",
-          "database_id": "5bcb4819-6b0c-4917-b6d1-a157879ad7ad",
-          "migrations_dir": "../../packages/db/migrations",
-        },
-      ],
-      "r2_buckets": [
-        {
-          "binding": "OBJECTS",
-          "bucket_name": "agentic-staging-objects",
-        },
-      ],
-      "queues": {
-        "producers": [
-          {
-            "binding": "AGENT_RUNS",
-            "queue": "agentic-staging-agent-runs",
-          },
-          {
-            "binding": "MEMORY_INDEX",
-            "queue": "agentic-staging-memory-index",
-          },
-          {
-            "binding": "NOTIFICATIONS",
-            "queue": "agentic-staging-notifications",
-          },
-        ],
-        "consumers": [
-          {
-            "queue": "agentic-staging-agent-runs",
-            "dead_letter_queue": "agentic-staging-dead-letter",
-            "max_batch_size": 5,
-          },
-          {
-            "queue": "agentic-staging-webhook-events",
-            "dead_letter_queue": "agentic-staging-dead-letter",
-            "max_batch_size": 10,
-          },
-          {
-            "queue": "agentic-staging-memory-index",
-            "dead_letter_queue": "agentic-staging-dead-letter",
-            "max_batch_size": 10,
-          },
-          {
-            "queue": "agentic-staging-notifications",
-            "dead_letter_queue": "agentic-staging-dead-letter",
-            "max_batch_size": 10,
-          },
-        ],
-      },
-      "vectorize": [
-        {
-          "binding": "VECTOR",
-          "index_name": "agentic-staging-memory",
-        },
-      ],
-      "ai": {
-        "binding": "AI",
-      },
-      "triggers": {
-        "crons": ["*/5 * * * *"],
-      },
-      "vars": {
-        "ENVIRONMENT": "staging",
-        "AI_GATEWAY_ID": "ershin-staging-gateway",
-      },
-    },
-    "production": {
-      "name": "agentic-runtime-production",
-      "d1_databases": [
-        {
-          "binding": "DB",
-          "database_name": "agentic-production",
-          "database_id": "776e5114-0df1-498d-9b94-c6b948e22f7f",
-          "migrations_dir": "../../packages/db/migrations",
-        },
-      ],
-      "r2_buckets": [
-        {
-          "binding": "OBJECTS",
-          "bucket_name": "agentic-production-objects",
-        },
-      ],
-      "queues": {
-        "producers": [
-          {
-            "binding": "AGENT_RUNS",
-            "queue": "agentic-production-agent-runs",
-          },
-          {
-            "binding": "MEMORY_INDEX",
-            "queue": "agentic-production-memory-index",
-          },
-          {
-            "binding": "NOTIFICATIONS",
-            "queue": "agentic-production-notifications",
-          },
-        ],
-        "consumers": [
-          {
-            "queue": "agentic-production-agent-runs",
-            "dead_letter_queue": "agentic-production-dead-letter",
-            "max_batch_size": 5,
-          },
-          {
-            "queue": "agentic-production-webhook-events",
-            "dead_letter_queue": "agentic-production-dead-letter",
-            "max_batch_size": 10,
-          },
-          {
-            "queue": "agentic-production-memory-index",
-            "dead_letter_queue": "agentic-production-dead-letter",
-            "max_batch_size": 10,
-          },
-          {
-            "queue": "agentic-production-notifications",
-            "dead_letter_queue": "agentic-production-dead-letter",
-            "max_batch_size": 10,
-          },
-        ],
-      },
-      "vectorize": [
-        {
-          "binding": "VECTOR",
-          "index_name": "agentic-production-memory",
-        },
-      ],
-      "ai": {
-        "binding": "AI",
-      },
-      "triggers": {
-        "crons": ["*/5 * * * *"],
-      },
-      "vars": {
-        "ENVIRONMENT": "production",
-        "AI_GATEWAY_ID": "ershin-staging-gateway",
-      },
-    },
-  },
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "agentic-runtime",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-04-24",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"observability": {
+		"enabled": true,
+		"head_sampling_rate": 0.1,
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "agentic-staging",
+			"database_id": "5bcb4819-6b0c-4917-b6d1-a157879ad7ad",
+			"migrations_dir": "../../packages/db/migrations",
+		},
+	],
+	"r2_buckets": [
+		{
+			"binding": "OBJECTS",
+			"bucket_name": "agentic-staging-objects",
+		},
+	],
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "00000000-0000-0000-0000-000000000000",
+		},
+	],
+	"queues": {
+		"producers": [
+			{
+				"binding": "AGENT_RUNS",
+				"queue": "agentic-dev-agent-runs",
+			},
+			{
+				"binding": "MEMORY_INDEX",
+				"queue": "agentic-dev-memory-index",
+			},
+			{
+				"binding": "NOTIFICATIONS",
+				"queue": "agentic-dev-notifications",
+			},
+		],
+		"consumers": [
+			{
+				"queue": "agentic-dev-agent-runs",
+				"dead_letter_queue": "agentic-dev-dead-letter",
+				"max_batch_size": 5,
+			},
+			{
+				"queue": "agentic-dev-webhook-events",
+				"dead_letter_queue": "agentic-dev-dead-letter",
+				"max_batch_size": 10,
+			},
+			{
+				"queue": "agentic-dev-memory-index",
+				"dead_letter_queue": "agentic-dev-dead-letter",
+				"max_batch_size": 10,
+			},
+			{
+				"queue": "agentic-dev-notifications",
+				"dead_letter_queue": "agentic-dev-dead-letter",
+				"max_batch_size": 10,
+			},
+		],
+	},
+	"vectorize": [
+		{
+			"binding": "VECTOR",
+			"index_name": "agentic-dev-memory",
+		},
+	],
+	"ai": {
+		"binding": "AI",
+	},
+	"ai_search_namespaces": [
+		{
+			"binding": "AI_SEARCH",
+			"namespace": "agentic-staging-knowledge",
+		},
+	],
+	"triggers": {
+		"crons": [
+			"* * * * *"
+		],
+	},
+	"vars": {
+		"ENVIRONMENT": "dev",
+		"AI_GATEWAY_ID": "ershin-staging-gateway",
+	},
+	"env": {
+		"staging": {
+			"name": "agentic-runtime-staging",
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "agentic-staging",
+					"database_id": "5bcb4819-6b0c-4917-b6d1-a157879ad7ad",
+					"migrations_dir": "../../packages/db/migrations",
+				},
+			],
+			"r2_buckets": [
+				{
+					"binding": "OBJECTS",
+					"bucket_name": "agentic-staging-objects",
+				},
+			],
+			"hyperdrive": [
+				{
+					"binding": "HYPERDRIVE",
+					"id": "00000000-0000-0000-0000-000000000000",
+				},
+			],
+			"queues": {
+				"producers": [
+					{
+						"binding": "AGENT_RUNS",
+						"queue": "agentic-staging-agent-runs",
+					},
+					{
+						"binding": "MEMORY_INDEX",
+						"queue": "agentic-staging-memory-index",
+					},
+					{
+						"binding": "NOTIFICATIONS",
+						"queue": "agentic-staging-notifications",
+					},
+				],
+				"consumers": [
+					{
+						"queue": "agentic-staging-agent-runs",
+						"dead_letter_queue": "agentic-staging-dead-letter",
+						"max_batch_size": 5,
+					},
+					{
+						"queue": "agentic-staging-webhook-events",
+						"dead_letter_queue": "agentic-staging-dead-letter",
+						"max_batch_size": 10,
+					},
+					{
+						"queue": "agentic-staging-memory-index",
+						"dead_letter_queue": "agentic-staging-dead-letter",
+						"max_batch_size": 10,
+					},
+					{
+						"queue": "agentic-staging-notifications",
+						"dead_letter_queue": "agentic-staging-dead-letter",
+						"max_batch_size": 10,
+					},
+				],
+			},
+			"vectorize": [
+				{
+					"binding": "VECTOR",
+					"index_name": "agentic-staging-memory",
+				},
+			],
+			"ai": {
+				"binding": "AI",
+			},
+			"ai_search_namespaces": [
+				{
+					"binding": "AI_SEARCH",
+					"namespace": "agentic-staging-knowledge",
+				},
+			],
+			"triggers": {
+				"crons": [
+					"*/5 * * * *"
+				],
+			},
+			"vars": {
+				"ENVIRONMENT": "staging",
+				"AI_GATEWAY_ID": "ershin-staging-gateway",
+			},
+		},
+		"production": {
+			"name": "agentic-runtime-production",
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "agentic-production",
+					"database_id": "776e5114-0df1-498d-9b94-c6b948e22f7f",
+					"migrations_dir": "../../packages/db/migrations",
+				},
+			],
+			"r2_buckets": [
+				{
+					"binding": "OBJECTS",
+					"bucket_name": "agentic-production-objects",
+				},
+			],
+			"hyperdrive": [
+				{
+					"binding": "HYPERDRIVE",
+					"id": "00000000-0000-0000-0000-000000000000",
+				},
+			],
+			"queues": {
+				"producers": [
+					{
+						"binding": "AGENT_RUNS",
+						"queue": "agentic-production-agent-runs",
+					},
+					{
+						"binding": "MEMORY_INDEX",
+						"queue": "agentic-production-memory-index",
+					},
+					{
+						"binding": "NOTIFICATIONS",
+						"queue": "agentic-production-notifications",
+					},
+				],
+				"consumers": [
+					{
+						"queue": "agentic-production-agent-runs",
+						"dead_letter_queue": "agentic-production-dead-letter",
+						"max_batch_size": 5,
+					},
+					{
+						"queue": "agentic-production-webhook-events",
+						"dead_letter_queue": "agentic-production-dead-letter",
+						"max_batch_size": 10,
+					},
+					{
+						"queue": "agentic-production-memory-index",
+						"dead_letter_queue": "agentic-production-dead-letter",
+						"max_batch_size": 10,
+					},
+					{
+						"queue": "agentic-production-notifications",
+						"dead_letter_queue": "agentic-production-dead-letter",
+						"max_batch_size": 10,
+					},
+				],
+			},
+			"vectorize": [
+				{
+					"binding": "VECTOR",
+					"index_name": "agentic-production-memory",
+				},
+			],
+			"ai": {
+				"binding": "AI",
+			},
+			"ai_search_namespaces": [
+				{
+					"binding": "AI_SEARCH",
+					"namespace": "agentic-production-knowledge",
+				},
+			],
+			"triggers": {
+				"crons": [
+					"*/5 * * * *"
+				],
+			},
+			"vars": {
+				"ENVIRONMENT": "production",
+				"AI_GATEWAY_ID": "ershin-staging-gateway",
+			},
+		},
+	},
 }

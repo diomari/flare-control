@@ -7,6 +7,13 @@ AI_GATEWAY_ID=your-ai-gateway-id
 # Telegram bot token from BotFather.
 TELEGRAM_BOT_TOKEN=replace-with-telegram-bot-token
 
+# SMSGate Private Server outbound delivery credentials.
+SMSGATE_API_BASE_URL=
+SMSGATE_API_USERNAME=
+SMSGATE_API_PASSWORD=
+SMSGATE_DEFAULT_DEVICE_ID=
+SMSGATE_DEFAULT_SIM_NUMBER=
+
 # Optional future provider credentials.
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=

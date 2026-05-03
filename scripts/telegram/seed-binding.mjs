@@ -139,7 +139,7 @@ SET
 WHERE id = ${q(ids.agentVersionId)};
 
 INSERT OR IGNORE INTO messaging_accounts (
-  id, workspace_id, platform, display_name, external_account_id, status, secret_ref, created_at, updated_at
+  id, workspace_id, platform, display_name, external_account_id, status, secret_ref, config_json, created_at, updated_at
 ) VALUES (
   ${q(ids.messagingAccountId)},
   ${q(ids.workspaceId)},
@@ -148,6 +148,7 @@ INSERT OR IGNORE INTO messaging_accounts (
   'telegram-bot',
   'active',
   'TELEGRAM_BOT_TOKEN',
+  '{}',
   ${q(now)},
   ${q(now)}
 );
@@ -176,6 +177,24 @@ INSERT OR IGNORE INTO telegram_bindings (
   ${q(ids.agentId)},
   ${q(telegramChatId)},
   NULL,
+  1,
+  '["agent.run"]',
+  ${q(now)},
+  ${q(now)}
+);
+
+INSERT OR IGNORE INTO inbound_bindings (
+  id, workspace_id, account_id, channel_id, agent_id, platform, external_channel_id,
+  external_thread_id, enabled, permissions_json, created_at, updated_at
+) VALUES (
+  ${q(`msgbind_seed_${suffix(envName, telegramChatId)}`)},
+  ${q(ids.workspaceId)},
+  ${q(ids.messagingAccountId)},
+  ${q(ids.messagingChannelId)},
+  ${q(ids.agentId)},
+  'telegram',
+  ${q(telegramChatId)},
+  '',
   1,
   '["agent.run"]',
   ${q(now)},

@@ -12,6 +12,7 @@
   "dependencies": {
     "@agentic/core": "workspace:*",
     "@agentic/observability": "workspace:*",
+    "@agentic/sms": "workspace:*",
     "@agentic/telegram": "workspace:*",
     "@hono/zod-validator": "^0.7.0",
     "hono": "^4.8.0",

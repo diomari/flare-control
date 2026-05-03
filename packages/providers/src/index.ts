@@ -1,4 +1,4 @@
-import type { EmbedRequest, Embedding, ModelChunk, ModelProvider, ModelRequest, ModelResponse } from "@agentic/core";
+import type { EmbedRequest, Embedding, ModelChunk, ModelProvider, ModelRequest, ModelResponse, ModelToolDefinition } from "@agentic/core";
 import type { ToolCall } from "@agentic/core";
 
 type WorkersAiBinding = {
@@ -29,15 +29,17 @@ export class WorkersAiProvider implements ModelProvider {
           role: message.role,
           content: String(message.content),
         })),
+        ...(input.tools?.length ? { tools: buildWorkersAiToolDefinitions(input.tools) } : {}),
         ...settings,
       },
       this.buildRunOptions(),
     );
 
-    const content = extractText(result);
+    const toolCalls = extractToolCalls(result);
+    const content = extractText(result, toolCalls);
     return {
       content,
-      toolCalls: extractToolCalls(result),
+      toolCalls,
       usage: extractUsage(result),
       gatewayLogId: this.gatewayId && this.ai.aiGatewayLogId ? this.ai.aiGatewayLogId : undefined
     };
@@ -52,6 +54,7 @@ export class WorkersAiProvider implements ModelProvider {
           role: message.role,
           content: String(message.content),
         })),
+        ...(input.tools?.length ? { tools: buildWorkersAiToolDefinitions(input.tools) } : {}),
         ...settings,
         stream: true,
       },
@@ -199,7 +202,23 @@ function sanitizeVectorFilter(metadata: Record<string, unknown>): VectorizeVecto
   return sanitized;
 }
 
-function extractText(result: unknown): string {
+function buildWorkersAiToolDefinitions(tools: ModelToolDefinition[]): Array<Record<string, unknown>> {
+  return tools.map((tool) => ({
+    type: "function",
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema ?? {
+        type: "object",
+        properties: {},
+        required: [],
+        additionalProperties: true,
+      },
+    },
+  }));
+}
+
+function extractText(result: unknown, toolCalls?: ToolCall[]): string {
   if (typeof result === "string") return result;
   if (!result || typeof result !== "object") return "";
   const record = result as Record<string, unknown>;
@@ -210,6 +229,7 @@ function extractText(result: unknown): string {
   const resultText = extractTextFromContainer(record.result);
   if (resultText) return resultText;
   if (typeof record.content === "string") return record.content;
+  if (toolCalls?.length) return "";
   return JSON.stringify(result);
 }
 
@@ -226,6 +246,12 @@ function extractToolCalls(result: unknown): ToolCall[] | undefined {
 function extractTextFromContainer(value: unknown): string {
   if (!value || typeof value !== "object") return "";
   const record = value as Record<string, unknown>;
+  const choicesText = extractTextFromChoices(record.choices);
+  if (choicesText) return choicesText;
+  const messageText = extractTextFromContainer(record.message);
+  if (messageText) return messageText;
+  const deltaText = extractTextFromContainer(record.delta);
+  if (deltaText) return deltaText;
   if (typeof record.text === "string") return record.text;
   if (typeof record.content === "string") return record.content;
   if (typeof record.response === "string") return record.response;
@@ -235,20 +261,54 @@ function extractTextFromContainer(value: unknown): string {
 function extractToolCallsFromContainer(value: unknown): ToolCall[] | undefined {
   if (!value || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
-  const raw = record.toolCalls ?? record.tool_calls;
-  if (!Array.isArray(raw)) return undefined;
-  const toolCalls: ToolCall[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const call = item as Record<string, unknown>;
-    const name = typeof call.name === "string" ? call.name : typeof call.tool === "string" ? call.tool : "";
-    if (!name) continue;
-    toolCalls.push({
-      name,
-      input: call.input ?? call.arguments ?? call.args ?? {},
-    });
+  const direct = normalizeToolCalls(record.toolCalls ?? record.tool_calls);
+  if (direct.length > 0) return direct;
+
+   const fromMessage = extractToolCallsFromContainer(record.message);
+   if (fromMessage?.length) return fromMessage;
+
+   const fromDelta = extractToolCallsFromContainer(record.delta);
+   if (fromDelta?.length) return fromDelta;
+
+   const fromChoices = extractToolCallsFromChoices(record.choices);
+   if (fromChoices?.length) return fromChoices;
+
+  if (record.function_call && typeof record.function_call === "object") {
+    const single = normalizeToolCalls([record.function_call]);
+    if (single.length > 0) return single;
   }
-  return toolCalls.length > 0 ? toolCalls : undefined;
+
+  if (
+    (typeof record.name === "string" || typeof record.tool === "string")
+    && ("input" in record || "arguments" in record || "args" in record || "function" in record)
+  ) {
+    const single = normalizeToolCalls([record]);
+    if (single.length > 0) return single;
+  }
+
+  return undefined;
+}
+
+function extractToolCallsFromChoices(value: unknown): ToolCall[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  for (const choice of value) {
+    const toolCalls = extractToolCallsFromContainer(choice);
+    if (toolCalls?.length) return toolCalls;
+  }
+  return undefined;
+}
+
+function extractTextFromChoices(value: unknown): string {
+  if (!Array.isArray(value)) return "";
+  for (const choice of value) {
+    const text = extractTextFromContainer(choice);
+    if (text) return text;
+    if (choice && typeof choice === "object") {
+      const record = choice as Record<string, unknown>;
+      if (typeof record.text === "string") return record.text;
+    }
+  }
+  return "";
 }
 
 function extractUsage(result: unknown): ModelResponse["usage"] {
@@ -330,6 +390,10 @@ function* emitWorkersAiStreamEvent(event: string): Generator<ModelChunk> {
   }
 
   const parsed = parseStreamEventJson(data);
+  const toolCalls = extractToolCalls(parsed);
+  if (toolCalls?.length) {
+    yield { toolCalls };
+  }
   const content =
     extractStreamText(parsed) ||
     (typeof parsed === "string" ? parsed : "");
@@ -368,6 +432,45 @@ function extractStreamText(result: unknown): string {
   if (typeof record.response === "string") return record.response;
   if (typeof record.content === "string") return record.content;
   return extractTextFromContainer(record.response) || extractTextFromContainer(record.result);
+}
+
+function normalizeToolCalls(raw: unknown): ToolCall[] {
+  if (!Array.isArray(raw)) return [];
+  const toolCalls: ToolCall[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const call = item as Record<string, unknown>;
+    const functionRecord =
+      call.function && typeof call.function === "object"
+        ? (call.function as Record<string, unknown>)
+        : undefined;
+    const name =
+      typeof functionRecord?.name === "string"
+        ? functionRecord.name
+        : typeof call.name === "string"
+          ? call.name
+          : typeof call.tool === "string"
+            ? call.tool
+            : "";
+    if (!name) continue;
+    toolCalls.push({
+      id: typeof call.id === "string" ? call.id : undefined,
+      name,
+      input: normalizeToolInput(
+        functionRecord?.arguments ?? call.input ?? call.arguments ?? call.args ?? {},
+      ),
+    });
+  }
+  return toolCalls;
+}
+
+function normalizeToolInput(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
 }
 
 function sanitizeGenerationSettings(settings: Record<string, unknown>): Record<string, unknown> {
